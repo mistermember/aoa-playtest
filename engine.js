@@ -1,7 +1,7 @@
 import {weatherAt,weatherTravel} from './weather.js';
 import {ROLES,LOCATIONS,ITEMS,BROTHERS,DIALOGUES} from './content.js';
 import {OUTFITS,WEAPONS,defaultEquipment,validEquipment,equipmentStats,canEquip,packCapacity,packHasRoom} from './equipment.js';
-import {difficultyOf,deadlineOf,quoteFor,settleFinance,rollEvent,migrateExpansion,validExpansion,extraActions,resolveEvent,applyLoan,FORWARD_PRODUCTS,DIFFICULTY} from './expansion.js';
+import {difficultyOf,deadlineOf,ordinalWord,quoteFor,settleFinance,rollEvent,migrateExpansion,validExpansion,extraActions,resolveEvent,applyLoan,FORWARD_PRODUCTS,DIFFICULTY} from './expansion.js';
 import {QUEST_FLAGS,handleQuest,fringeLeadsDone,questObjectiveList} from './quests.js';
 export const VERSION=2;
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
@@ -101,7 +101,7 @@ export function storyDialogue(s){
  ward:{speaker:'The ward archivist',lines:[`“The treatment rooms are sterile. The courtyard is not a punishment.”`,`The archivist points out covered seating and water in the courtyard. Pension redemptions sit beside antibiotic receipts. Every cancelled coupon has a patient behind it.`,`Uygar can model the shortfall. Berkay can count the beds that will close. You must still choose which promises to keep.`]}
  };
  const dialogue=scenes[s.location]||base;
- if(dialogue)return {speaker:dialogue.speaker,lines:[...dialogue.lines,
+ if(dialogue)return {speaker:dialogue.speaker,lines:[...dialogue.lines.map(line=>line.replaceAll('{deadlineOrdinal}',ordinalWord(deadlineOf(s)))),
 `As ${lead}, you bring ${s.lead==='uygar'?'risk analysis':'field engineering'} to this decision. ${s.party.mode==='follow'?`${other} is beside you; Pukie listens at your feet.`:`${other} and Pukie remain at ${LOCATIONS[s.party.waitingAt].name}.`}`]};
  return null;
 }

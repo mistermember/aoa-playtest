@@ -33,6 +33,17 @@ export const EXTRA_FLAGS=[];
 
 export function difficultyOf(s){return DIFFICULTY[s?.difficulty]||DIFFICULTY.standard;}
 export function deadlineOf(s){return difficultyOf(s).deadline;}
+const ORDINAL_ONES=['','first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth','eleventh','twelfth','thirteenth','fourteenth','fifteenth','sixteenth','seventeenth','eighteenth','nineteenth'];
+const ORDINAL_TENS=['','','twentieth','thirtieth','fortieth','fiftieth','sixtieth','seventieth','eightieth','ninetieth'];
+const CARDINAL_TENS=['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
+export function ordinalWord(n){
+ n=Math.trunc(Number(n));
+ if(!Number.isFinite(n)||n<1)return String(n);
+ if(n<20)return ORDINAL_ONES[n];
+ if(n<100){const t=Math.trunc(n/10),o=n%10;return o?`${CARDINAL_TENS[t]}-${ORDINAL_ONES[o]}`:ORDINAL_TENS[t];}
+ const mod100=n%100,mod10=n%10;
+ return String(n)+((mod100>=11&&mod100<=13)?'th':({1:'st',2:'nd',3:'rd'}[mod10]||'th'));
+}
 export function regionName(s,location=s.location){return (LOCATIONS[location]||LOCATIONS.square).region;}
 
 const ORIGINAL_REGION={'The Fringe':[0,2,0],'The Interior':[-3,3,1],'The Delta':[2,0,-3],'The Gardens':[0,-4,2],'The Core':[4,4,4]};
