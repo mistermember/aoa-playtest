@@ -1,16 +1,16 @@
-import {gaitPose,spritePose,boneAffine,kneeFor,footTargets,idleAtlasFor,ensureIdle,stepIdle,gestureFrame} from './animation.js?v=5.0.20';
+import {gaitPose,spritePose,boneAffine,kneeFor,footTargets,idleAtlasFor,ensureIdle,stepIdle,gestureFrame} from './animation.js?v=5.0.21';
 import {weatherAt,regionalWeather,hoodRaised} from './weather.js';
 import {equipmentAtlas} from './equipment.js';
 import {readPreferences,savePreference} from './preferences.js';
-import {WORLD_W,WORLD_H,distance,buildGrid,isWalkable,nearestCell,cellCenter,findPath,approachPoint,stepActor,coastTarget,resolveSeparation,separateCrowd,blockActors,facingFrom} from './navigation.js?v=5.0.20';
+import {WORLD_W,WORLD_H,distance,buildGrid,isWalkable,nearestCell,cellCenter,findPath,approachPoint,stepActor,coastTarget,resolveSeparation,separateCrowd,blockActors,facingFrom} from './navigation.js?v=5.0.21';
 import {SCENES,sceneId,combatSceneId,combatStaging,makeActors} from './world-data.js';
-import {WeatherFx} from './weatherfx.js?v=5.0.20';
-import {buildPlan,stanceAt,bodyOffset,drawShots,ENEMY_KIT} from './gunfx.js?v=5.0.20';
-import {loadPoses,drawPosed,feetOf,chestOf,headTopOf} from './poses.js?v=5.0.20';
-import {resolveFootprints,footGap} from './collision.js?v=5.0.20';
+import {WeatherFx} from './weatherfx.js?v=5.0.21';
+import {buildPlan,stanceAt,bodyOffset,drawShots,ENEMY_KIT} from './gunfx.js?v=5.0.21';
+import {loadPoses,drawPosed,feetOf,chestOf,headTopOf} from './poses.js?v=5.0.21';
+import {resolveFootprints,footGap} from './collision.js?v=5.0.21';
 // v5.0.19: every silent asset fallback is counted (the visual E2E fails the run on any)
 const fallback=k=>{const f=globalThis.__aoaFallbacks||(globalThis.__aoaFallbacks={});f[k]=(f[k]||0)+1;};
-import {drawWeapon,drawGearAtRest,poseWeapon,handsOf,drawMagProp,drawShell,clsOf,artMeta,prewarmGuns} from './gunart.js?v=5.0.20';
+import {drawWeapon,drawGearAtRest,poseWeapon,handsOf,drawMagProp,drawShell,clsOf,artMeta,prewarmGuns} from './gunart.js?v=5.0.21';
 const lerp=(a,b,t)=>a+(b-a)*t,ease=t=>{t=t<0?0:t>1?1:t;return t*t*(3-2*t);};
 
 const imageCache=new Map(),memories=new Map();
@@ -22,8 +22,8 @@ function rememberMap(name){if(!/-map$/.test(name))return;const i=recentMaps.inde
 const BACKSTEP=72; // v5.0.18 melee: the out-of-reach ready spot is ~two steps behind the reach spot (close-in = a short quick run, step-back = a step or two)
 const meleeRest=new Map();
 const REACH=72; // v5.0.14 melee reach (was 58): a little more air between the two figures so the close-in frame reads
-function loadImage(name){rememberMap(name);if(!imageCache.has(name)){imageCache.set(name,new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>{imageCache.delete(name);reject(new Error(`Could not load ${name}`));};i.src=`assets/${name}.webp?v=5.0.20`;}));}return imageCache.get(name);}
-function loadMetadata(){return metadataPromise??=fetch('assets/sprite-frames.json?v=5.0.20').then(r=>{if(!r.ok)throw Error('Sprite data unavailable');return r.json();}).catch(e=>{metadataPromise=null;throw e;});}
+function loadImage(name){rememberMap(name);if(!imageCache.has(name)){imageCache.set(name,new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>{imageCache.delete(name);reject(new Error(`Could not load ${name}`));};i.src=`assets/${name}.webp?v=5.0.21`;}));}return imageCache.get(name);}
+function loadMetadata(){return metadataPromise??=fetch('assets/sprite-frames.json?v=5.0.21').then(r=>{if(!r.ok)throw Error('Sprite data unavailable');return r.json();}).catch(e=>{metadataPromise=null;throw e;});}
 function annotateFootPads(meta,atlases){
  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
  for(const [name,image] of Object.entries(atlases)){
