@@ -2,13 +2,16 @@ import {hoodRaised} from './weather.js';
 // Equipment is owned per brother. Consumables remain in the shared supply inventory.
 export const OUTFITS={
  trail:{name:'Trail clothes',price:0,armor:0,accuracy:0,detail:'Light travelling clothes. No aim penalty or additional protection.'},
- rain:{name:'Hooded raincoat',price:28,armor:1,accuracy:-2,detail:'Waterproof shell. Hood rises in rain. Prevents rain exposure on crossings; incoming damage −1, accuracy −2 points.'}
+ rain:{name:'Hooded raincoat',price:28,armor:1,accuracy:-2,detail:'Waterproof shell. Hood rises in rain and snow. Prevents rain and snow exposure on crossings; incoming damage −1, accuracy −2 points.'}
 };
 export const WEAPONS={
  pistol:{name:'Settlement pistol',price:0,damage:0,accuracy:0,magazine:6,detail:'Reliable sidearm. Six rounds; standard damage and accuracy.'},
  carbine:{name:'Survey carbine',price:48,damage:3,accuracy:4,magazine:4,detail:'+3 damage, +4 accuracy points. Four rounds before reloading.'},
  shotgun:{name:'Breaching shotgun',price:38,damage:6,accuracy:-6,magazine:2,detail:'+6 damage, −6 accuracy points. Two rounds before reloading.'},
- baton:{name:'Receiver’s baton',price:22,damage:3,accuracy:-4,magazine:1,detail:'Close work. +3 damage, −4 accuracy. One committed swing, then recover.'},
+ baton:{name:'Receiver’s baton',price:12,damage:3,accuracy:-2,magazine:1,melee:true,detail:'Close work. +3 damage, −2 accuracy. Close in, then strike every turn; no reloads. The cheapest quiet weapon: fine at the bank and the convoy. Outclassed in the Core: the sentinel outlasts it, so bring a long gun or the machete there.'},
+ bat:{name:'Margin-call bat',price:18,damage:3,accuracy:-2,magazine:1,melee:true,trait:'margin',detail:'Ash wood, taped grip. +3 damage, −2 accuracy, and +6 more once he is at half health or less. Quiet; close in first.'},
+ crowbar:{name:'Foreclosure bar',price:24,damage:2,accuracy:3,magazine:1,melee:true,trait:'pin',detail:'Opens doors and closes negotiations. +2 damage, +3 accuracy; a hit pries him out of cover, so he cannot step back. Quiet; close in first.'},
+ machete:{name:'Haircut machete',price:32,damage:1,accuracy:-3,magazine:1,melee:true,trait:'haircut',detail:'Takes a clean percentage off any position. +1 damage, −3 accuracy, plus a fifth of the health he has left. Quiet; close in first.'},
  bonded:{name:'Bonded sidearm',price:64,damage:2,accuracy:6,magazine:5,detail:'A certified barrel with a paper trail. +2 damage, +6 accuracy, five rounds.'},
  longun:{name:'Clearing long-gun',price:90,damage:5,accuracy:2,magazine:3,detail:'Issued, then unofficially reissued. +5 damage, +2 accuracy. Three rounds.'}
 };

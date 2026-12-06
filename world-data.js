@@ -43,7 +43,7 @@ export function combatSceneId(state){const kind=state.combat?.kind;if(kind==='co
 export function combatStaging(kind){
  if(kind==='bank')return {player:{x:720,y:700,direction:3},enemy:{x:800,y:430},companion:{x:560,y:760},dog:{x:520,y:790},camera:{x:780,y:560,zoom:1.15}};
  if(kind==='convoy')return {player:{x:720,y:700,direction:3},enemy:{x:878,y:610},companion:{x:560,y:760},dog:{x:520,y:790},camera:{x:760,y:650,zoom:1.18}};
- return {player:{x:620,y:747,direction:3},enemy:{x:920,y:521},companion:{x:365,y:770},dog:{x:405,y:800},camera:{x:768,y:617,zoom:1.18}};
+ return {player:{x:706,y:684,direction:3},enemy:{x:920,y:521},companion:{x:365,y:770},dog:{x:405,y:800},camera:{x:768,y:617,zoom:1.18}};
 }
 function distinctLooks(actors){
  const key=a=>`${a.atlas}|${a.sprite||0}`;
@@ -80,7 +80,7 @@ export function makeActors(scene,state){
  if(p.location==='bank'&&!state.flags.bankAccess)p={...p,id:'bankofficer',name:'Repossession officer',sprite:1,tag:'VAULT ACCESS',barks:['Present the brass key. A claim is not an invitation.','Administrative review can be accelerated.']};
  if(p.location==='bank'&&state.flags.mara)p={...p,barks:['Training is cheaper than another trauma kit.','My courier route stays independent.']};
  if(p.location==='clearing'&&!state.flags.coreAccess)p={...p,id:'security',name:'Clearing security operator',sprite:1,tag:'SECURITY MANDATE',barks:['Three settlement keys. No exceptions without independent review.','The machine chamber is sealed.']};
- const weather=regionalWeather(state);if(['rain','dust'].includes(weather)&&p.route){const contacts=scene.people.filter(a=>a.location),anchor=contacts[i%Math.max(1,contacts.length)]||p;const angle=(i*2.399)%(Math.PI*2),dist=62+(i%3)*16;p={...p,x:anchor.x+Math.cos(angle)*dist,y:anchor.y+Math.sin(angle)*dist,route:null,weatherShelter:true,barks:weather==='rain'?['Keep the crates under the awning.','The road can wait until this eases.']:['Cover the supplies. Dust gets into everything.','There is room beneath the shelter.']};}else if(weather==='fog'&&p.route)p={...p,barks:['Call when the next cart reaches the paving.','Stay where the others can hear you.']};
+ const weather=regionalWeather(state);if(['rain','dust','snow','ash'].includes(weather)&&p.route){const contacts=scene.people.filter(a=>a.location),anchor=contacts[i%Math.max(1,contacts.length)]||p;const angle=(i*2.399)%(Math.PI*2),dist=62+(i%3)*16;p={...p,x:anchor.x+Math.cos(angle)*dist,y:anchor.y+Math.sin(angle)*dist,route:null,weatherShelter:true,barks:weather==='rain'?['Keep the crates under the awning.','The road can wait until this eases.']:['Cover the supplies. Dust gets into everything.','There is room beneath the shelter.']};}else if(weather==='fog'&&p.route)p={...p,barks:['Call when the next cart reaches the paving.','Stay where the others can hear you.']};
  return ({...p,atlas:workers[p.id]!==undefined?'npc-workers':'npc-walk',accent:accents[p.id]||'#acb9a0',stature:94+(i%4)*5,name:p.name,sprite:workers[p.id]??p.sprite,path:[],speed:46+i%3*6,acceleration:Math.round((46+i%3*6)/.14),direction:1,phase:i,moving:false,wait:3+i*1.4,routeIndex:0,bubble:null});});
  const min=48;
  for(let pass=0;pass<8;pass++){

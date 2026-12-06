@@ -216,7 +216,7 @@ body.expanded-play{overflow:hidden}
 .equipment-section{margin:30px 0}.equipment-section h2{font:32px var(--serif);margin:12px 0}.equipment-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}.equipment-identity{display:flex;gap:16px;align-items:center}.equipment-identity .party-portrait{width:90px;height:110px}.equipment-identity h3{font:30px var(--serif);margin:0 0 8px}.equipment-identity small{font:9px var(--mono);color:var(--gold)}.equipment-identity p,.gear-item p{font-size:13px;line-height:1.6;color:var(--muted)}.equipment-brother h4{font:12px var(--mono);text-transform:uppercase;letter-spacing:1.5px;margin:24px 0 12px}.gear-item{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:15px 0;border-top:1px solid var(--line)}.gear-item.equipped strong{color:var(--gold)}.gear-item strong{font-size:16px}.gear-item p{margin:7px 0}.gear-item small{font:9px var(--mono);color:var(--gold)}.gear-item .outline-button{flex-shrink:0;min-height:44px}.accessory-actions{display:flex;flex-wrap:wrap;gap:8px}.accessory-actions button{min-height:44px}.equipment-guide p{font-size:14px;line-height:1.7;color:var(--muted)}
 @media(max-width:900px){.equipment-grid{grid-template-columns:1fr}.gear-item{flex-wrap:wrap}.gear-item>div{flex:1 1 200px}}
 
-.weather-panel{border:1px solid #9aa99944;background:#27342d55;border-radius:7px;padding:14px;margin:14px 0}.weather-panel.rain{background:#253f5144}.weather-panel.fog{background:#97aaa422}.weather-panel.dust{background:#80643d33}.weather-panel p{font-size:13px;line-height:1.65;margin:9px 0}.weather-panel small{font-size:10px;color:var(--muted);line-height:1.6;display:block}.destination-list .travel-weather{color:#d1c193;line-height:1.5;white-space:normal;margin-top:5px}
+.weather-panel{border:1px solid #9aa99944;background:#27342d55;border-radius:7px;padding:14px;margin:14px 0}.weather-panel.rain{background:#253f5144}.weather-panel.fog{background:#97aaa422}.weather-panel.dust{background:#80643d33}.weather-panel.ash{background:#6a605a33}.weather-panel.snow{background:#9db4cf2b}.weather-panel p{font-size:13px;line-height:1.65;margin:9px 0}.weather-panel small{font-size:10px;color:var(--muted);line-height:1.6;display:block}.destination-list .travel-weather{color:#d1c193;line-height:1.5;white-space:normal;margin-top:5px}
 
 .pack-capacity{border:1px solid #bba36b55;background:#253b2c44;padding:13px;margin:18px 0}.pack-capacity strong{font:12px var(--mono);color:var(--gold)}.pack-capacity p{font-size:12px;line-height:1.6;color:var(--muted);margin:8px 0 0}.pack-capacity.overfull{border-color:#ca8c69}.capacity-preview{font-family:var(--mono)!important;color:var(--gold)!important;font-size:10px!important}.gear-sell{min-height:44px;white-space:normal;text-align:center}.cover-portrait{object-position:50% 30%}
 
@@ -868,4 +868,23 @@ body.large-text.android-native .nav-tabs button{font-size:15px!important;}
   .modal-backdrop{padding:16px 12px;padding-top:max(16px,var(--safe-top,0px));}
   .modal{max-height:calc(100dvh - 32px - var(--safe-top,0px));}
   .modal-inner{padding-top:52px;padding-bottom:32px;}
+}
+
+/* 5.0.18: no double-tap-zoom wait on any tappable element (canvas keeps touch-action:none) */
+html,body,a,label,summary,select,input,[role=button]{touch-action:manipulation}
+
+/* v5.0.19 E2E (360 px phones): the header was 383 px wide, so the page scrolled sideways and Save was cut off.
+   The title may shrink, and Save shows its icon only (its aria-label still says Save). */
+@media(max-width:400px){
+ .topbar{gap:6px}
+ .topbar .brand{min-width:0;flex:1 1 auto;overflow:hidden;white-space:nowrap}
+ .topbar .brand>span:not(.brand-mark),.topbar .brand strong{overflow:hidden;text-overflow:ellipsis;min-width:0}
+ .header-tools{gap:3px}
+ .save-button span.save-label-short,.save-button .save-label-full{display:none!important}
+ .save-button{padding:8px;min-width:44px}
+}
+/* v5.0.19 E2E: large text on a 360 px phone pushed the "Hero" tab off screen (page 389 px wide). */
+@media(max-width:420px){
+ body.large-text .nav-tabs button{font-size:12px!important;gap:2px;padding:4px 1px}
+ body.large-text .nav-tabs button .icon{display:none}
 }

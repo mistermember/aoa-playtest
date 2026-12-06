@@ -1,9 +1,16 @@
-import {gaitPose,spritePose,boneAffine,kneeFor,footTargets,idleAtlasFor,ensureIdle,stepIdle,gestureFrame} from './animation.js?v=5.0.11';
+import {gaitPose,spritePose,boneAffine,kneeFor,footTargets,idleAtlasFor,ensureIdle,stepIdle,gestureFrame} from './animation.js?v=5.0.19';
 import {weatherAt,regionalWeather,hoodRaised} from './weather.js';
 import {equipmentAtlas} from './equipment.js';
 import {readPreferences,savePreference} from './preferences.js';
-import {WORLD_W,WORLD_H,distance,buildGrid,isWalkable,nearestCell,cellCenter,findPath,approachPoint,stepActor,coastTarget,resolveSeparation,separateCrowd,blockActors,facingFrom} from './navigation.js?v=5.0.11';
+import {WORLD_W,WORLD_H,distance,buildGrid,isWalkable,nearestCell,cellCenter,findPath,approachPoint,stepActor,coastTarget,resolveSeparation,separateCrowd,blockActors,facingFrom} from './navigation.js?v=5.0.19';
 import {SCENES,sceneId,combatSceneId,combatStaging,makeActors} from './world-data.js';
+import {WeatherFx} from './weatherfx.js?v=5.0.19';
+import {buildPlan,stanceAt,bodyOffset,drawShots,ENEMY_KIT} from './gunfx.js?v=5.0.19';
+import {loadPoses,drawPosed,feetOf,chestOf,headTopOf} from './poses.js?v=5.0.19';
+// v5.0.19: every silent asset fallback is counted (the visual E2E fails the run on any)
+const fallback=k=>{const f=globalThis.__aoaFallbacks||(globalThis.__aoaFallbacks={});f[k]=(f[k]||0)+1;};
+import {drawWeapon,drawGearAtRest,poseWeapon,handsOf,drawMagProp,drawShell,clsOf,artMeta,prewarmGuns} from './gunart.js?v=5.0.19';
+const lerp=(a,b,t)=>a+(b-a)*t,ease=t=>{t=t<0?0:t>1?1:t;return t*t*(3-2*t);};
 
 const imageCache=new Map(),memories=new Map();
 let metadataPromise;
@@ -11,8 +18,11 @@ export function resetWorldMemory(){memories.clear();}
 // v5.0.9d: map backgrounds are 3072x2048 now; keep only the two most recent decoded maps alive (low-RAM phones).
 const recentMaps=[];
 function rememberMap(name){if(!/-map$/.test(name))return;const i=recentMaps.indexOf(name);if(i>=0)recentMaps.splice(i,1);recentMaps.push(name);while(recentMaps.length>2)imageCache.delete(recentMaps.shift());}
-function loadImage(name){rememberMap(name);if(!imageCache.has(name)){imageCache.set(name,new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>{imageCache.delete(name);reject(new Error(`Could not load ${name}`));};i.src=`assets/${name}.webp?v=5.0.11`;}));}return imageCache.get(name);}
-function loadMetadata(){return metadataPromise??=fetch('assets/sprite-frames.json?v=5.0.11').then(r=>{if(!r.ok)throw Error('Sprite data unavailable');return r.json();}).catch(e=>{metadataPromise=null;throw e;});}
+const BACKSTEP=72; // v5.0.18 melee: the out-of-reach ready spot is ~two steps behind the reach spot (close-in = a short quick run, step-back = a step or two)
+const meleeRest=new Map();
+const REACH=72; // v5.0.14 melee reach (was 58): a little more air between the two figures so the close-in frame reads
+function loadImage(name){rememberMap(name);if(!imageCache.has(name)){imageCache.set(name,new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>{imageCache.delete(name);reject(new Error(`Could not load ${name}`));};i.src=`assets/${name}.webp?v=5.0.19`;}));}return imageCache.get(name);}
+function loadMetadata(){return metadataPromise??=fetch('assets/sprite-frames.json?v=5.0.19').then(r=>{if(!r.ok)throw Error('Sprite data unavailable');return r.json();}).catch(e=>{metadataPromise=null;throw e;});}
 function annotateFootPads(meta,atlases){
  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
  for(const [name,image] of Object.entries(atlases)){
@@ -48,11 +58,11 @@ export class IsometricWorld {
  this.snap(this.player);
  this.camera={x:old?.camera?.x??this.player.x,y:old?.camera?.y??this.player.y-130,zoom:old?.camera?.zoom??1.12};
  this.createParty();
- if(state.combat){this.actors=[];const stage=combatStaging(state.combat.kind);this.player.x=state.combat.position===0?stage.player.x-90:state.combat.position===2?stage.player.x+160:stage.player.x;this.player.y=state.combat.position===1?stage.player.y:stage.player.y+43;this.player.speed=420;this.player.direction=stage.player.direction;this.enemy={id:'enemy',name:state.combat.name,sprite:1,x:stage.enemy.x,y:stage.enemy.y,path:[],speed:135,direction:1,phase:0,enemy:true};this.camera.x=stage.camera.x;this.camera.y=stage.camera.y;this.camera.zoom=stage.camera.zoom;if(this.companion){this.companion.x=stage.companion.x;this.companion.y=stage.companion.y;this.companion.sheltered=true;this.companion.path=[];this.snap(this.companion);this.dog.x=stage.dog.x;this.dog.y=stage.dog.y;this.dog.sheltered=true;this.dog.path=[];this.snap(this.dog);}}
+ if(state.combat){this.actors=[];const stage=combatStaging(state.combat.kind);this.player.x=state.combat.position===0?stage.player.x-90:state.combat.position===2?stage.player.x+160:stage.player.x;this.player.y=state.combat.position===1?stage.player.y:stage.player.y+43;this.player.speed=420;this.player.direction=stage.player.direction;this.enemy={id:'enemy',name:state.combat.name,sprite:1,x:stage.enemy.x,y:stage.enemy.y,path:[],speed:135,direction:1,phase:0,enemy:true};if(state.combat.ammo===1&&clsOf(this.player.look?.weapon||state.gear?.[state.lead]?.weapon||'pistol')==='melee'){const p=this.reachSpot();this.player.x=p.x;this.player.y=p.y;}else if(state.combat.ammo===0&&state.combat.position===1&&clsOf(this.player.look?.weapon||state.gear?.[state.lead]?.weapon||'pistol')==='melee'){const m=meleeRest.get(this.id);const p=m&&m.round===state.combat.round?m:this.readySpot();if(p){this.player.x=p.x;this.player.y=p.y;}}this.camera.x=stage.camera.x;this.camera.y=stage.camera.y;this.camera.zoom=stage.camera.zoom;this.stageCam={...stage.camera};this.combatCam={t:state.combat.round>1?1:0,from:{...stage.camera},snap:state.combat.round>1};if(this.companion){this.companion.x=stage.companion.x;this.companion.y=stage.companion.y;this.companion.sheltered=true;this.companion.path=[];this.snap(this.companion);this.dog.x=stage.dog.x;this.dog.y=stage.dog.y;this.dog.sheltered=true;this.dog.path=[];this.snap(this.dog);}}
  this.actors.forEach(a=>this.snap(a));separateCrowd(this.actors,this.grid,46);this.player.speed*=this.weather.speed;this.partyActors().forEach(a=>a.speed*=this.weather.speed);
  this.bind();this.resize();this.root.querySelector('[data-world="names"]')?.setAttribute('aria-pressed',String(this.showNames));
  this.headingTimer=setTimeout(()=>{if(!this.destroyed)this.root.querySelector('.world-heading')?.classList.add('is-compact');},3400);
- const leadAtlas=equipmentAtlas(state,state.lead);const brotherAtlas=this.companion?equipmentAtlas(state,this.companion.person):null;const need=[leadAtlas,'npc-walk'];if(brotherAtlas&&!need.includes(brotherAtlas))need.push(brotherAtlas);if(this.dog)need.push('pukie-walk');if(this.actors.some(a=>a.atlas==='npc-workers'))need.push('npc-workers');for(const walk of [...need]){const idle=idleAtlasFor(walk);if(idle&&!need.includes(idle))need.push(idle);}Promise.all([loadImage(this.scene.asset),loadMetadata(),...need.map(loadImage)]).then(async ([background,meta,...loaded])=>{if(this.destroyed)return;await background.decode?.().catch(()=>{});if(this.destroyed)return;const atlases={};need.forEach((name,i)=>{atlases[name]=loaded[i];});const rigAtlases={};await Promise.all(need.map(async name=>{const rig=meta[name]?.rig;if(rig)rigAtlases[rig.asset]=await loadImage(rig.asset);}));if(this.destroyed)return;annotateFootPads(meta,atlases);Object.assign(this,{background,hero:atlases[leadAtlas],npcs:atlases['npc-walk'],workers:atlases['npc-workers']||atlases['npc-walk'],rigAtlases,atlases,meta,ready:true});this.camera.zoom=Math.min(this.camera.zoom,this.maxZoom());this.scale=this.baseScale*this.camera.zoom;this.clampCamera();this.bakeOccluders();this.bakeMinimapGround();this.weatherTiles=new Map();root.querySelector('.world-loading')?.remove();this.cameraDirty=true;this.draw();this.wake();}).catch(()=>{if(!this.destroyed){const el=root.querySelector('.world-loading');if(el)el.textContent='Artwork could not load. Refresh to retry. Campaign actions below remain available.';}});
+ const leadAtlas=equipmentAtlas(state,state.lead);const brotherAtlas=this.companion?equipmentAtlas(state,this.companion.person):null;const need=[leadAtlas,'npc-walk'];if(brotherAtlas&&!need.includes(brotherAtlas))need.push(brotherAtlas);if(this.dog)need.push('pukie-walk');if(this.actors.some(a=>a.atlas==='npc-workers'))need.push('npc-workers');for(const walk of [...need]){const idle=idleAtlasFor(walk);if(idle&&!need.includes(idle))need.push(idle);}Promise.all([loadImage(this.scene.asset),loadMetadata(),state.combat?loadPoses():null,...need.map(loadImage)]).then(async ([background,meta,,...loaded])=>{if(this.destroyed)return;await background.decode?.().catch(()=>{});if(this.destroyed)return;const atlases={};need.forEach((name,i)=>{atlases[name]=loaded[i];});const rigAtlases={};await Promise.all(need.map(async name=>{const rig=meta[name]?.rig;if(rig)rigAtlases[rig.asset]=await loadImage(rig.asset);}));if(this.destroyed)return;annotateFootPads(meta,atlases);Object.assign(this,{background,hero:atlases[leadAtlas],npcs:atlases['npc-walk'],workers:atlases['npc-workers']||atlases['npc-walk'],rigAtlases,atlases,meta,ready:true});this.camera.zoom=Math.min(this.camera.zoom,this.maxZoom());this.scale=this.baseScale*this.camera.zoom;this.clampCamera();this.bakeOccluders();this.bakeMinimapGround();try{prewarmGuns();}catch{}this.weatherTiles=new Map();root.querySelector('.world-loading')?.remove();this.cameraDirty=true;this.draw();this.wake();}).catch(()=>{if(!this.destroyed){const el=root.querySelector('.world-loading');if(el)el.textContent='Artwork could not load. Refresh to retry. Campaign actions below remain available.';}});
  }
  createParty(){
  // The brother is the dog's guardian; Pukie never accepts player movement orders.
@@ -162,7 +172,7 @@ export class IsometricWorld {
  setSuspended(suspended){this.suspended=suspended;this.keys.clear();this.pointers.clear();this.pinch=null;this.drag=null;if(suspended){this.finishCombat();this.stop();}else this.wake();}
  // v5.0.9d: never zoom past the map art's native texel density (3072px over a 1536-unit world = 2 texels/unit),
  // allowing ~15% upscale; on huge/retina viewports this stops the camera from magnifying blurry pixels.
- maxZoom(){const tex=Math.max(1,((this.background?.naturalWidth||this.background?.width||WORLD_W*2))/WORLD_W);const phys=(this.baseScale||1)*Math.max(1,window.devicePixelRatio||1);return clamp(tex*1.15/phys,1.25,2.1);}
+ maxZoom(){const tex=Math.max(1,((this.background?.naturalWidth||this.background?.width||WORLD_W*2))/WORLD_W);const phys=(this.baseScale||1)*Math.max(1,window.devicePixelRatio||1);return clamp(tex*(this.state?.combat?1.45:1.15)/phys,1.25,this.state?.combat?2.3:2.1);} // v5.0.18: combat may zoom a little past the plate's native texel size (short scenes; figures read larger)
  resize(){if(this.destroyed)return;const r=this.root.getBoundingClientRect();this.width=Math.max(1,r.width);this.height=Math.max(1,r.height);this.dprCap=this.dprCap||(this.economy?1.5:2);this.dpr=Math.min(window.devicePixelRatio||1,this.dprCap);for(const c of [this.canvas,this.back]){c.width=Math.round(this.width*this.dpr);c.height=Math.round(this.height*this.dpr);c.style.width=this.width+'px';c.style.height=this.height+'px';}this.baseScale=Math.max(this.width/WORLD_W,this.height/WORLD_H);if(this.background)this.camera.zoom=Math.min(this.camera.zoom,this.maxZoom());this.scale=this.baseScale*this.camera.zoom;this.clampCamera();this.cameraDirty=true;if(this.ready)this.draw();}
  clampCamera(){this.scale=this.baseScale*this.camera.zoom;const halfW=this.width/this.scale/2,halfH=this.height/this.scale/2;this.camera.x=halfW>WORLD_W/2?WORLD_W/2:clamp(this.camera.x,halfW,WORLD_W-halfW);this.camera.y=halfH>WORLD_H/2?WORLD_H/2:clamp(this.camera.y,halfH,WORLD_H-halfH);}
  eventPoint(e){const r=this.canvas.getBoundingClientRect();return{x:(e.clientX-r.left-this.width/2)/this.scale+this.camera.x,y:(e.clientY-r.top-this.height/2)/this.scale+this.camera.y};}
@@ -198,10 +208,11 @@ export class IsometricWorld {
  stop(){if(this.raf)cancelAnimationFrame(this.raf);this.raf=0;this.last=0;}
  wake(){if(this.destroyed||!this.ready||!this.visible||this.suspended||this.paused||this.raf)return;this.last=0;this.raf=requestAnimationFrame(t=>this.frame(t));}
  frame(t){this.raf=0;if(this.destroyed||!this.visible||this.suspended||this.paused)return;if(!this.last)this.last=t-1000/60; // v5.0.9: seed the clock so capped (reduced-motion/battery) loops can ever reach their frame budget
- const elapsed=t-this.last;const standing=!this.player.path.length&&!this.keys.size&&!this.partyActors().some(a=>a.path.length)&&!this.combatFx;const cap=this.reduced?30:this.economy?(standing?15:24):60;if(elapsed>=1000/cap-1){if(elapsed>22)this.slowFrames=(this.slowFrames||0)+1;else if(elapsed<17)this.slowFrames=Math.max(0,(this.slowFrames||0)-2);this.lowQuality=!!(this.economy||this.reduced||(this.slowFrames||0)>=2);if((this.slowFrames||0)>=2&&this.dprCap>2&&!this.economy){this.dprCap=Math.max(2,+(this.dprCap-0.5).toFixed(2));this.slowFrames=0;this.resize();}this.last=t;this.update(Math.min(elapsed/1000,.08));if(this.destroyed)return;this.draw();if(this.state.combat&&!this.combatFx)return;if(this.reduced&&standing)return;}this.raf=requestAnimationFrame(n=>this.frame(n));}
+ const elapsed=t-this.last;const standing=!this.player.path.length&&!this.keys.size&&!this.partyActors().some(a=>a.path.length)&&!this.combatFx;const cap=this.reduced?30:this.economy?(standing?15:24):60;if(elapsed>=1000/cap-1){if(elapsed>22)this.slowFrames=(this.slowFrames||0)+1;else if(elapsed<17)this.slowFrames=Math.max(0,(this.slowFrames||0)-2);this.lowQuality=!!(this.economy||this.reduced||(this.slowFrames||0)>=2);if((this.slowFrames||0)>=2&&this.dprCap>2&&!this.economy){this.dprCap=Math.max(2,+(this.dprCap-0.5).toFixed(2));this.slowFrames=0;this.resize();}this.last=t;this.update(Math.min(elapsed/1000,.08));if(this.destroyed)return;this.draw();if(this.state.combat&&!this.combatFx&&!this.combatCam?.moving)return;if(this.reduced&&standing)return;}this.raf=requestAnimationFrame(n=>this.frame(n));}
  update(dt){
  this.time+=dt;this.updateDust(dt);
- if(this.combatFx){this.combatFx.age+=dt;this.updateCombat();return;}
+ if(this.state.combat&&this.combatCam)this.updateCombatCam(dt);
+ if(this.combatFx){this.combatFx.age+=dt;this.updateCombat(dt);return;}
  if(this.state.combat)return;
  const dx=(this.keys.has('d')||this.keys.has('arrowright')?1:0)-(this.keys.has('a')||this.keys.has('arrowleft')?1:0),dy=(this.keys.has('s')||this.keys.has('arrowdown')?1:0)-(this.keys.has('w')||this.keys.has('arrowup')?1:0);
  if(dx||dy){const length=Math.hypot(dx,dy),look=Math.max(40,this.player.speed*.3);const nx=this.player.x+dx/length*look,ny=this.player.y+dy/length*look;this.player.path=[];this.destination=null;this.player.holdVelocity=true;if(isWalkable(this.grid,nx,ny)){this.player.path=[{x:nx,y:ny}];}else if(isWalkable(this.grid,nx,this.player.y)){this.player.path=[{x:nx,y:this.player.y}];}else if(isWalkable(this.grid,this.player.x,ny)){this.player.path=[{x:this.player.x,y:ny}];}}
@@ -372,17 +383,55 @@ export class IsometricWorld {
  const s=this.social;s.age+=dt;this.advanceActor(s.a,dt);s.b.moving=false;
  if(!s.a.path.length||s.age>7){this.faceEachOther(s.a,s.b);if(s.phase===0){s.phase=1;s.age=0;s.a.bubble={text:s.a.barks[0],until:this.time+3.2};}else if(s.phase===1&&s.age>3.5){s.phase=2;s.age=0;s.b.bubble={text:s.b.barks[0],until:this.time+3.2};}else if(s.phase===2&&s.age>4){s.a.wait=3;s.b.wait=4;this.social=null;this.nextSocial=this.time+17;}}
  }
+ // v5.0.14 combat camera: at fight start ease (~0.9 s) from the staging view to a frame that holds both fighters with room
+ // for their nameplates; afterwards it drifts gently with the hero (close-in / step-back) and eases back to the staging
+ // view on the clip that ends the fight. Only the view moves; the background re-bakes only while it is actually moving.
+ // v5.0.18: on a phone the tool buttons and the hit-chance strip sit on the bottom of the canvas; the fighters are framed in the free area above them
+ uiInset(){const n=this.time||0;if(this._ins&&n-this._ins.t<.5&&this._ins.h===this.height)return this._ins.v;let v=0,hw=0,hh=0;try{const c=this.canvas.getBoundingClientRect();for(const e of this.root.querySelectorAll('.world-tools,.world-hint')){const r=e.getBoundingClientRect();if(r.width>0&&r.height>0&&r.top>c.top+c.height*.4)v=Math.max(v,c.bottom-r.top);}
+  const g=this.root.querySelector('.world-heading');if(g){const r=g.getBoundingClientRect();if(r.width>0&&r.height>0&&getComputedStyle(g).display!=='none'){hw=r.right-c.left;hh=r.bottom-c.top;}}}catch{}this._ins={t:n,h:this.height,v:Math.min(v,this.height*.45),hw:Math.min(hw,this.width*.7),hh:Math.min(hh,this.height*.4)};return this._ins.v;}
+ frameCombat(){const a=this.player,b=this.enemy,st=this.stageCam;if(!a||!b||!st)return st;const lo=Math.min(a.x,b.x)-70,hi=Math.max(a.x,b.x)+70,botY=Math.max(a.y,b.y)+16,bot=this.uiInset(),bs=this.baseScale,minY=Math.min(a.y,b.y),zmin=bot>0?st.zoom*.55:st.zoom,zmax=Math.min(this.maxZoom(),st.zoom*1.8);
+  // head room above the tallest fighter = 107 world units of body + room for the nameplate (at least ~36 screen px, so it also fits when zoomed out on a phone)
+  let topY=minY-134,z=clamp(Math.min(this.width/((hi-lo)*bs),(this.height-Math.max(76,bot+10))/((botY-topY)*bs)),zmin,zmax);
+  topY=minY-107-Math.max(27,38/(z*bs));z=clamp(Math.min(this.width/((hi-lo)*bs),(this.height-Math.max(76,bot+10))/((botY-topY)*bs)),zmin,zmax);
+  return {x:(lo+hi)/2,y:(topY+botY)/2+10+(bot/2)/(z*bs),zoom:z};}
+ updateCombatCam(dt){const c=this.combatCam,T=c.out?this.stageCam:this.frameCombat();if(!T)return;
+  if(c.snap){c.snap=false;Object.assign(this.camera,T);this.clampCamera();this.cameraDirty=true;c.moving=false;return;}
+  let nx,ny,nz;if(c.t<1){c.t=Math.min(1,c.t+dt/.9);const e=c.t<.5?2*c.t*c.t:1-Math.pow(-2*c.t+2,2)/2;nx=c.from.x+(T.x-c.from.x)*e;ny=c.from.y+(T.y-c.from.y)*e;nz=c.from.zoom+(T.zoom-c.from.zoom)*e;}
+  else{let rr=3.2;const bi=this.uiInset();if(bi>0&&!c.out){const lim=this.height-bi-6;for(const f of [this.player,this.enemy]){if(f&&this.screenPoint(f).y>lim-46){rr=16;break;}}}const r=Math.min(1,dt*rr);nx=this.camera.x+(T.x-this.camera.x)*r;ny=this.camera.y+(T.y-this.camera.y)*r;nz=this.camera.zoom+(T.zoom-this.camera.zoom)*r;}
+  const ch=Math.abs(nx-this.camera.x)+Math.abs(ny-this.camera.y)>.15||Math.abs(nz-this.camera.zoom)>.0008;c.moving=c.t<1||ch;
+  if(ch){this.camera.x=nx;this.camera.y=ny;this.camera.zoom=nz;this.clampCamera();this.cameraDirty=true;}}
+ // v5.0.14: in reach the hero stands off to the side and in front (not on the line into the enemy) so the two figures don't stack
+ lineClear(a,b){const n=Math.max(2,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)/8));for(let i=1;i<=n;i++){const t=i/n;if(!isWalkable(this.grid,a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t))return false;}return true;}
+ readySpot(){const r=this.reachSpot(),e=this.enemy,dx=r.x-e.x,dy=r.y-e.y,l=Math.hypot(dx,dy)||1;for(const d of [BACKSTEP,58,44,30]){const c={x:r.x+dx/l*d,y:r.y+dy/l*d};if(isWalkable(this.grid,c.x,c.y)&&this.lineClear(r,c))return c;}return null;}
+ backSpot(){const p=this.player,e=this.enemy,dx=p.x-e.x,dy=p.y-e.y,l=Math.hypot(dx,dy)||1;for(const d of [BACKSTEP,58,44,30]){const c={x:p.x+dx/l*d,y:p.y+dy/l*d};if(isWalkable(this.grid,c.x,c.y)&&this.lineClear(p,c))return c;}return null;}
+ meleeMove(target,kind){ // v5.0.18: real walk-cycle movement (feet advance with distance, so no sliding); quick run in, a short walk back
+  const ws=this.weather?.speed||1,p=this.player;if(kind==='in'){p.speed=230*ws;p.acceleration=1700;}else{p.speed=175*ws;p.acceleration=1250;}
+  p.velocity=0;p.path=this.lineClear(p,target)?[{x:target.x,y:target.y}]:(findPath(this.grid,p,target,100)||[]);}
+ reachSpot(){const e=this.enemy,p=this.player,sx=Math.sign(e.x-p.x)||1,sy=Math.sign(e.y-p.y)||-1,c={x:e.x-sx*REACH*.86,y:e.y-sy*REACH*.52};if(isWalkable(this.grid,c.x,c.y))return c;const dx=e.x-p.x,dy=e.y-p.y,l=Math.hypot(dx,dy)||1;return {x:e.x-dx/l*REACH,y:e.y-dy/l*REACH};}
+ puff(x,y,dir=0){if(!this.combatFx)return;(this.combatFx.puffs||(this.combatFx.puffs=[])).push({x,y,t:this.combatFx.age,dir});}
  playCombat(id,nextState,done){
  if(!this.ready||this.reduced||!this.visible||this.suspended||this.paused){done();return;}
  this.player.path=[];
- this.combatFx={id,next:nextState,done,age:0,startX:this.player.x,startY:this.player.y,enemyStart:{x:this.enemy.x,y:this.enemy.y},hit:nextState.combat?this.state.combat.hp-nextState.combat.hp:id==='attack'?this.state.combat.hp:0,hurt:Math.max(0,this.state.hp-nextState.hp)};
- this.combatTimer=setTimeout(()=>this.finishCombat(),1250);
- if(id==='cover')this.player.path=findPath(this.grid,this.player,{x:this.state.combat.position===0?930:530,y:790},100)||[];
+ const kind=this.state.combat.kind,kit=ENEMY_KIT[kind]||ENEMY_KIT.bank,heroGun=this.player.look?.weapon||'pistol';
+ const hit=nextState.combat?this.state.combat.hp-nextState.combat.hp:id==='attack'?this.state.combat.hp:0,hurt=Math.max(0,this.state.hp-nextState.hp);
+ this.shotSeed=(this.shotSeed||0)+1;
+ // v5.0.12: the shot timeline is derived from the result the engine already produced (hit/miss, damage taken); no maths here.
+ const mel=clsOf(heroGun)==='melee',reach=mel&&this.state.combat.ammo===1,stepBack=mel&&id!=='cover'&&id!=='flee'&&(reach||id==='attack')&&!!nextState.combat&&nextState.combat.ammo===0;
+ const plan=buildPlan(id,{heroGun,enemyGun:kit.id,enemyOne:!!kit.one,hit:hit>0,hurt,reach,stepBack,enemyActs:!(id==='attack'&&!nextState.combat),ammoAfter:nextState.combat?nextState.combat.ammo:null,seed:this.shotSeed*13+kind.length});
+ this.combatFx={id,next:nextState,done,age:0,plan,startX:this.player.x,startY:this.player.y,enemyStart:{x:this.enemy.x,y:this.enemy.y},hit,hurt};
+ if(!nextState.combat&&this.combatCam){this.combatCam.out=true;this.combatCam.t=0;this.combatCam.from={...this.camera};}
+ clearTimeout(this.combatTimer);this.combatTimer=setTimeout(()=>this.finishCombat(),Math.round(plan.D*1000)+250);
+ if(id==='cover'){const cs=combatStaging(kind),np=nextState.combat?nextState.combat.position:1,t=np===0?{x:cs.player.x-90,y:cs.player.y+43}:np===2?{x:cs.player.x+160,y:cs.player.y+43}:{x:cs.player.x,y:cs.player.y};this.combatFx.cover=true;this.meleeMove(t,'in');} // v5.0.18: run (walk cycle) to the exact spot the next round stands on - no end-of-turn snap
  if(id==='flee')this.player.path=findPath(this.grid,this.player,{x:620,y:920},100)||[];
+ if(plan.baton){const stage=combatStaging(kind);this.combatFx.batonHome={x:stage.player.x,y:stage.player.y};if(plan.baton.go){const dx=this.enemy.x-this.player.x,dy=this.enemy.y-this.player.y,l=Math.hypot(dx,dy)||1;this.puff(this.player.x,this.player.y,-Math.sign(dx)||-1);this.meleeMove(this.reachSpot(),'in');}}
  this.wake();
  }
  finishCombat(){const fx=this.combatFx;if(!fx)return;this.combatFx=null;clearTimeout(this.combatTimer);this.combatTimer=null;fx.done();}
- updateCombat(){const f=this.combatFx;this.advanceActor(this.player,1/30);this.player.direction=3;if(f.age>.52&&f.age<.92){const t=(f.age-.52)/.4;this.enemy.x=f.enemyStart.x-Math.sin(t*Math.PI)*48;this.enemy.y=f.enemyStart.y+Math.sin(t*Math.PI)*24;this.enemy.moving=true;this.enemy.phase+=.15;}else this.enemy.moving=false;if(f.age>1.18)this.finishCombat();}
+ updateCombat(dt=1/30){const f=this.combatFx,mm=!!(f.cover||(f.plan?.baton&&(f.plan.baton.go||f.batonBack)));this.advanceActor(this.player,mm?dt:1/30);if(!(mm&&this.player.path.length))this.player.direction=3;this.enemy.moving=false;
+ if(f.plan){for(const e of f.plan.events){if(!e.done&&f.age>=e.t){e.done=true;try{this.callbacks.sfx?.(e.name,e.gun,e.role);}catch{}}}
+  if(f.plan.baton?.back!=null&&f.batonHome&&!f.batonBack&&f.age>=f.plan.baton.back){f.batonBack=true;const bs=this.backSpot();if(bs){this.meleeMove(bs,'back');if(f.next?.combat)meleeRest.set(this.id,{x:bs.x,y:bs.y,round:f.next.combat.round});}else this.player.path=[];}
+  if(f.plan.baton?.go&&!f.arrived&&f.age>.12&&!this.player.path.length){f.arrived=true;this.puff(this.player.x,this.player.y,Math.sign(this.player.x-this.enemy.x)||-1);}}
+ if(f.age>(f.plan?f.plan.D:1.18))this.finishCombat();}
  transform(ctx){ctx.setTransform(this.dpr*this.scale,0,0,this.dpr*this.scale,this.dpr*(this.width/2-this.camera.x*this.scale),this.dpr*(this.height/2-this.camera.y*this.scale));}
  draw(){
  if(!this.ready||this.destroyed)return;
@@ -391,7 +440,7 @@ export class IsometricWorld {
  if(this.companion?.waiting)this.drawWaitingPoint();
  if(this.player.path.length){ctx.strokeStyle='rgba(229,202,136,.30)';ctx.lineWidth=1.5/this.scale;ctx.setLineDash([3/this.scale,7/this.scale]);ctx.beginPath();ctx.moveTo(this.player.x,this.player.y);for(const p of this.player.path)ctx.lineTo(p.x,p.y);ctx.stroke();ctx.setLineDash([]);}
  if(this.destination){const p=this.destination;ctx.strokeStyle='#edd693';ctx.lineWidth=1.2/this.scale;ctx.beginPath();ctx.ellipse(p.x,p.y,18,9,0,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.moveTo(p.x-24,p.y);ctx.lineTo(p.x-11,p.y);ctx.moveTo(p.x+11,p.y);ctx.lineTo(p.x+24,p.y);ctx.stroke();}
- this.drawDust();
+ this.drawDust();this.weatherStep();this.drawWeatherGround();
  const drawables=[...this.actors,this.player,...this.partyActors(),...(this.enemy?[this.enemy]:[]),...(this.occluderSprites||[])].sort((a,b)=>a.y-b.y);
  for(const actor of drawables){if(actor.occluder){if(actor.canvas)ctx.drawImage(actor.canvas,actor.ox,actor.oy,actor.ow||actor.canvas.width,actor.oh||actor.canvas.height);else{ctx.save();polygon(ctx,actor.polygon);ctx.clip();ctx.drawImage(this.background,0,0,WORLD_W,WORLD_H);ctx.restore();}}else this.drawActor(actor);}
  this.drawWeather();this.drawMotes();
@@ -400,28 +449,32 @@ export class IsometricWorld {
  if(this.combatFx)this.drawCombatFx();
  if(this.mctx)this.drawMinimap();
  }
+ // v5.0.12: layered weather (weatherfx.js). Ground effects are drawn in world space under the actors, the rest on screen.
+ weatherFlags(){const f=this._wflags||(this._wflags={frozen:false,low:false});f.frozen=!!this.reduced;f.low=!!(this.economy||this.reduced);return f;} // reused: no per-frame allocation
+ weatherQuality(){return this.reduced?.55:this.economy?.35:this.lowQuality?.55:1;}
+ weatherSetup(){const kind=this.atmosphere;if(!this.wfx)this.wfx=new WeatherFx();this.wfx.setup(kind,this.width,this.height,this.weatherQuality());}
+ weatherStep(){if(this.atmosphere==='clear')return;this.weatherSetup();this.wfx.step(this.time,this.weatherFlags());}
+ drawWeatherGround(){
+ const kind=this.atmosphere;
+ if(kind!=='snow'&&this._coverBaked>=0)this.cameraDirty=true; // snow cover baked into the background view: drop it
+ if(kind!=='rain'&&kind!=='snow')return;
+ this.weatherSetup();const s=this.scale,x0=this.camera.x-this.width/2/s,y0=this.camera.y-this.height/2/s;
+ const g=this._wground||(this._wground={x0:.5,y0:.5,x1:.5,y1:.5,bake:false});g.x0=x0;g.y0=y0;g.x1=x0+this.width/s;g.y1=y0+this.height/s;g.bake=kind==='snow';this.wfx.drawGround(this.ctx,g);
+ if(kind==='snow'&&(this.wfx.coverVer||0)!==this._coverBaked)this.cameraDirty=true; // more snow settled: re-bake (rare)
+ }
  drawWeather(){
  const kind=this.atmosphere;if(kind==='clear')return;
- const ctx=this.ctx,w=this.width,h=this.height;
+ const ctx=this.ctx;this.weatherSetup();
  ctx.save();ctx.setTransform(this.dpr,0,0,this.dpr,0,0);
- ctx.fillStyle=kind==='rain'?'rgba(22,42,58,.26)':kind==='fog'?'rgba(198,212,204,.25)':'rgba(177,137,75,.23)';ctx.fillRect(0,0,w,h);
- const staticWx=this.economy||this.reduced||this.lowQuality;
- if(kind==='fog'){const t=staticWx?0:this.time;for(let i=0;i<3;i++){ctx.fillStyle='rgba(213,224,216,.045)';const y=(i*h/3+t*5)%(h+100)-60;ctx.fillRect(0,y,w,95);}ctx.restore();return;}
- const tile=this.weatherTile(kind);if(tile){const t=staticWx?0:this.time,ox=kind==='rain'?(t*62)%tile.width:(t*120)%tile.width,oy=kind==='rain'?(t*280)%tile.height:(t*18)%tile.height;for(let x=-ox;x<w;x+=tile.width)for(let y=-oy;y<h;y+=tile.height)ctx.drawImage(tile,x,y);}
+ const o=this._wair||(this._wair={w:.5,h:.5,camx:.5,camy:.5,scale:1.5,flags:null,bctx:null});o.w=this.width;o.h=this.height;o.camx=this.camera.x;o.camy=this.camera.y;o.scale=this.scale;o.flags=this.weatherFlags();this.wfx.drawAir(ctx,o);
  ctx.restore();
- }
- weatherTile(kind){
- if(this.weatherTiles?.has(kind))return this.weatherTiles.get(kind);
- const size=256,c=document.createElement('canvas');c.width=size;c.height=size;const g=c.getContext('2d');
- if(kind==='rain'){g.strokeStyle='rgba(180,214,225,.40)';g.lineWidth=1;g.beginPath();for(let i=0;i<18;i++){const x=(i*71)%size,y=(i*113)%size;g.moveTo(x,y);g.lineTo(x-5,y+14);}g.stroke();}
- else{g.strokeStyle='rgba(228,196,133,.28)';g.lineWidth=1;g.beginPath();for(let i=0;i<14;i++){const x=(i*83)%size,y=(i*67)%size;g.moveTo(x,y);g.lineTo(x+22,y-3);}g.stroke();}
- this.weatherTiles.set(kind,c);return c;
  }
  // v5.0.9d: blit only the visible part of the map (source-rect crop), straight into device pixels.
  drawBackgroundView(){const b=this.background,g=this.bctx,iw=b.naturalWidth||b.width||WORLD_W,ih=b.naturalHeight||b.height||WORLD_H,kx=iw/WORLD_W,ky=ih/WORLD_H,s=this.scale,d=this.dpr;
   const vx0=this.camera.x-this.width/2/s,vy0=this.camera.y-this.height/2/s,x0=Math.max(0,Math.floor(vx0)),y0=Math.max(0,Math.floor(vy0)),x1=Math.min(WORLD_W,Math.ceil(vx0+this.width/s)+1),y1=Math.min(WORLD_H,Math.ceil(vy0+this.height/s)+1);
   if(x1<=x0||y1<=y0)return;g.setTransform(1,0,0,1,0,0);
-  g.drawImage(b,x0*kx,y0*ky,(x1-x0)*kx,(y1-y0)*ky,(x0-vx0)*s*d,(y0-vy0)*s*d,(x1-x0)*s*d,(y1-y0)*s*d);}
+  g.drawImage(b,x0*kx,y0*ky,(x1-x0)*kx,(y1-y0)*ky,(x0-vx0)*s*d,(y0-vy0)*s*d,(x1-x0)*s*d,(y1-y0)*s*d);
+  if(this.atmosphere==='snow'&&this.wfx?.coverN>0){const r=this._wbake||(this._wbake={x0:.5,y0:.5,x1:.5,y1:.5});r.x0=vx0;r.y0=vy0;r.x1=vx0+this.width/s;r.y1=vy0+this.height/s;this.transform(g);this.wfx.drawCover(g,r);g.setTransform(1,0,0,1,0,0);}this._coverBaked=this.atmosphere==='snow'?(this.wfx?.coverVer||0):-1;}
  bakeOccluders(){
  this.occluderSprites=(this.scene.occluders||[]).map(o=>{
   const xs=o.polygon.map(p=>p[0]),ys=o.polygon.map(p=>p[1]);
@@ -472,8 +525,14 @@ export class IsometricWorld {
   const ctx=this.ctx;
   for(const m of this.motes){const a=.08+.1*(.5+.5*Math.sin(m.ph));ctx.fillStyle='rgba(230,220,180,'+a.toFixed(3)+')';ctx.beginPath();ctx.arc(m.x,m.y,m.s,0,Math.PI*2);ctx.fill();}
  }
+ // v5.0.14: a soft lamp pool under the opponent so he separates from dark floors (cached sprite, one drawImage)
+ drawLightPool(a){if(!this._pool){const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d'),g=x.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,'rgba(255,226,170,.34)');g.addColorStop(.55,'rgba(255,214,150,.14)');g.addColorStop(1,'rgba(255,210,140,0)');x.fillStyle=g;x.fillRect(0,0,128,128);this._pool=c;}
+  const ctx=this.ctx;ctx.save();ctx.globalCompositeOperation='screen';ctx.drawImage(this._pool,a.x-78,a.y-30,156,56);ctx.restore();}
  drawGroundShadow(a){
  if(a.held)return;
+ const feet=this.state.combat&&(a.hero||a.enemy)?feetOf(this,a,a.enemy?107:102):null;
+ if(feet&&a.enemy)this.drawLightPool(a);
+ if(feet){const ctx=this.ctx,cx=(feet[0].x+feet[1].x)/2;ctx.save();ctx.fillStyle='rgba(6,8,6,.16)';ctx.beginPath();ctx.ellipse(cx,a.y+.4,16,5,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='rgba(4,6,4,.36)';for(const p of feet){ctx.beginPath();ctx.ellipse(p.x,p.y-.2,6.2,2.3,0,0,Math.PI*2);ctx.fill();}ctx.restore();return;}
  const ctx=this.ctx,dog=!!a.dog,rx=dog?9:13,ry=dog?3.1:4.2;
  const gait=gaitPose(a,this.reduced);
  const pulse=a.moving&&!gait.planted?1-0.12*Math.abs(Math.sin(gait.cycle*4*Math.PI)):1;
@@ -490,14 +549,14 @@ export class IsometricWorld {
  ctx.restore();
  }
  drawSelectionMark(a){
- const ctx=this.ctx,dog=!!a.dog;
+ const ctx=this.ctx,dog=!!a.dog,feet=this.state.combat&&(a.hero||a.enemy)?feetOf(this,a,a.enemy?107:102):null,cx=feet?(feet[0].x+feet[1].x)/2:a.x; // v5.0.13: centred between the feet
  const color=a.enemy?'#e78e78':a.hero?'#d5e29e':a.party?'#91c5c0':(a.accent||'#edca7f');
  ctx.save();
  ctx.fillStyle=color+'33';
- ctx.beginPath();ctx.ellipse(a.x,a.y,dog?13:17.5,dog?4:5.4,0,0,Math.PI*2);ctx.fill();
+ ctx.beginPath();ctx.ellipse(cx,a.y,dog?13:17.5,dog?4:5.4,0,0,Math.PI*2);ctx.fill();
  ctx.strokeStyle=color;
  ctx.lineWidth=1.35/this.scale;
- ctx.beginPath();ctx.ellipse(a.x,a.y,dog?13:17.5,dog?4:5.4,0,0,Math.PI*2);ctx.stroke();
+ ctx.beginPath();ctx.ellipse(cx,a.y,dog?13:17.5,dog?4:5.4,0,0,Math.PI*2);ctx.stroke();
  ctx.restore();
  }
  drawActor(a){
@@ -512,19 +571,23 @@ export class IsometricWorld {
  const atlas=useIdle?idleName:walkAtlas;
  const face=(gait.planted&&a.idle?.glanceDir!=null)?a.idle.glanceDir:a.direction;
  const directional=a.hero||a.party,row=directional?face:(a.sprite??0);
- const meta=this.meta[atlas]||this.meta[equipmentAtlas(this.state,this.state.lead)];
- const special=useIdle&&gait.special!=null&&meta.frames[gait.special]?gait.special:null;
- const rect=special!=null?meta.frames[special]:meta.frames[row*4+gait.frame];
+ const meta=this.meta[atlas]||(fallback('meta:'+atlas),this.meta[equipmentAtlas(this.state,this.state.lead)]);
+ const fighting=!!(this.state.combat&&this.enemy&&(a.hero||a.enemy));
+ const special=useIdle&&!fighting&&gait.special!=null&&meta.frames[gait.special]?gait.special:null;
+ const fIndex=special!=null?special:row*4+(fighting&&useIdle?0:gait.frame),rect=meta.frames[fIndex];
  const drawH=a.dog?40:a.hero||a.party?102:a.enemy?107:(a.stature||99),pose=spritePose(rect,drawH);
  const mirror=special!=null?!!gait.mirror:!directional&&(face===0||face===3);let ox=0,oy=0;
- if(this.combatFx){const f=this.combatFx;if(a.hero&&f.id==='attack'&&f.age<.38)ox=Math.sin(f.age/.38*Math.PI)*9;if(a.enemy&&f.id==='attack'&&f.age>.17&&f.age<.5&&f.hit>0)ox=Math.sin(f.age*40)*4;}
+ if(this.combatFx?.plan&&(a.hero||a.enemy)&&this.enemy){const f=this.combatFx,who=a.hero?'hero':'enemy',o=a.hero?this.enemy:this.player,dx=o.x-a.x,dy=o.y-a.y,l=Math.hypot(dx,dy)||1,bo=bodyOffset(f.plan,who,f.age,{x:dx/l,y:dy/l});ox=bo.x;oy=bo.y;}
  const b=rect.bounds||{x:0,y:0,w:rect.w,h:rect.h},footShift=(rect.footPad||0)*pose.height/b.h+(a.dog?1.4:2.2); // v5.0.9d: soles sit inside the contact shadow, not on its rim
  ctx.save();
  // v5.0.9: feet stay on the ground line (no rotation, no planted bounce); breathing only lifts the torso above the hip.
  const bob=gait.planted?0:-(gait.lift||0),sway=gait.sway||0;ctx.translate(a.x+ox+sway,a.y+oy+footShift+bob);if(mirror)ctx.scale(-1,1);if(a.filter)ctx.filter=a.filter;
- let rigged=false;
+ const gear=a._gear||(a._gear={atlas:'',index:0,rect:null,back:false,mirror:false,org:{x:.5,y:.5}});gear.atlas=meta===this.meta[atlas]?atlas:equipmentAtlas(this.state,this.state.lead);gear.index=fIndex;gear.rect=rect;gear.back=directional&&special==null&&(row===2||row===3);gear.mirror=mirror;gear.org.x=a.x+ox+sway;gear.org.y=a.y+oy+footShift+bob;
+ if(fighting&&drawPosed(this,a,ctx,mirror,gear.org,ox,oy,drawH)){if(a.filter)ctx.filter='none';ctx.restore();return;}
+ this.drawGear(a,pose,gear,'behind');
+ let rigged=false,spriteImg=null;
  if(rigged){try{this.drawRig(a,pose,gait,meta,row,frame);}catch{rigged=false;}}
- if(!rigged){const source=pose.source,img=this.atlases[atlas]||(a.hero?this.hero:atlas==='npc-workers'?this.workers:this.npcs),breath=gait.planted?(gait.breath||1):1,shift=gait.planted?(gait.shift||0):0;
+ if(!rigged){const source=pose.source,img=spriteImg=this.atlases[atlas]||(fallback('atlas:'+atlas),a.hero?this.hero:atlas==='npc-workers'?this.workers:this.npcs),breath=gait.planted?(gait.breath||1):1,shift=gait.planted?(gait.shift||0):0;
   if(shift){ // v5.0.9d weight shift: legs drawn untouched, torso sheared sideways in thin strips (0 at the hip, max at the crown)
    const sc=pose.height/source.h,hipSrc=Math.round(source.h*.56),lowH=source.h-hipSrc,hipY=-lowH*sc,amp=shift*1.6*(mirror?-1:1),N=10;
    ctx.drawImage(img,source.x,source.y+hipSrc,source.w,lowH,-pose.width/2,hipY,pose.width,lowH*sc);
@@ -534,7 +597,7 @@ export class IsometricWorld {
   else{const sc=pose.height/source.h,hipSrc=Math.round(source.h*.56),lowH=source.h-hipSrc,hipY=-lowH*sc;
    ctx.drawImage(img,source.x,source.y+hipSrc,source.w,lowH,-pose.width/2,hipY,pose.width,lowH*sc);
    ctx.save();ctx.translate(0,hipY);ctx.scale(1,breath);ctx.drawImage(img,source.x,source.y,source.w,hipSrc+1,-pose.width/2,-hipSrc*sc,pose.width,(hipSrc+1)*sc);ctx.restore();}}
- if(a.look)this.drawEquipment(a,pose);if(a.filter)ctx.filter='none';ctx.restore();
+ if(a.look)this.drawEquipment(a,pose);this.drawGear(a,pose,gear,'front');if(a.filter)ctx.filter='none';ctx.restore();
  }
  drawRig(a,pose,gait,meta,row,frame){
  const ctx=this.ctx,rig=meta.rig,config=rig.rows[row],texture=this.rigAtlases[rig.asset],ref=meta.frames[config.reference],refPose=spritePose(ref,pose.height),bounds=ref.bounds;
@@ -550,51 +613,14 @@ export class IsometricWorld {
  const body=config.bodies[0];ctx.drawImage(texture,body.x,body.y,body.w,body.h,-pose.width/2,-pose.height,pose.width,pose.height);
  }
  drawEquipment(a,pose){
- const ctx=this.ctx,g=a.look,front=a.direction<2,side=a.direction===0||a.direction===3?1:-1;
- const crown=pose.crown,face=pose.face,hip=pose.hip;
- const hw=Math.max(11,pose.headWidth);
- if(a.person!=='berkay'&&g.hat&&!hoodRaised(this.state,a.person)){
-  const cx=crown.x,cy=crown.y+hw*.18,rx=hw*.58,ry=hw*.34;
-  ctx.fillStyle='#6e6250';ctx.beginPath();ctx.ellipse(cx,cy,rx,ry,0,Math.PI,Math.PI*2);ctx.closePath();ctx.fill();
-  ctx.fillStyle='#7d6e58';ctx.beginPath();ctx.ellipse(cx,cy+ry*.12,rx*1.02,ry*.82,0,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='#5a4f3f';ctx.beginPath();ctx.ellipse(cx,cy+ry*.42,rx*1.02,ry*.18,0,0,Math.PI*2);ctx.fill();
-  if(front){
-   const bx=cx+side*rx*.62,by=cy+ry*.55;
-   ctx.fillStyle='#5d5242';ctx.beginPath();ctx.ellipse(bx,by,rx*.74,ry*.28,side*-.32,0,Math.PI*2);ctx.fill();
-   ctx.fillStyle='#8a7b63';ctx.beginPath();ctx.ellipse(bx,by-ry*.08,rx*.68,ry*.16,side*-.32,0,Math.PI*2);ctx.fill();
-  }else{
-   ctx.strokeStyle='#4a4338';ctx.lineWidth=1.05;ctx.beginPath();ctx.ellipse(cx,cy+ry*.32,rx*.26,ry*.15,0,0,Math.PI*2);ctx.stroke();
-  }
-  ctx.strokeStyle='#5a4f3f';ctx.lineWidth=.65;ctx.beginPath();ctx.moveTo(cx,cy-ry);ctx.lineTo(cx,cy+ry*.15);ctx.stroke();
- }
- if(a.person!=='berkay'&&g.glasses&&front){
-  const x=face.x+side*.6,y=face.y+.3,lw=Math.max(3.5,hw*.22),lh=Math.max(2.3,hw*.13);
-  ctx.fillStyle='#14120f';
-  ctx.beginPath();ctx.ellipse(x-lw*.7,y,lw*.48,lh*.7,side*.1,0,Math.PI*2);ctx.fill();
-  ctx.beginPath();ctx.ellipse(x+lw*.7,y,lw*.48,lh*.7,side*-.1,0,Math.PI*2);ctx.fill();
-  ctx.strokeStyle='#2a2722';ctx.lineWidth=.75;ctx.beginPath();ctx.moveTo(x-lw*.2,y);ctx.lineTo(x+lw*.2,y);ctx.stroke();
-  ctx.fillStyle='rgba(220,220,230,.2)';ctx.beginPath();ctx.ellipse(x-lw*.82,y-lh*.2,lw*.16,lh*.12,0,0,Math.PI*2);ctx.fill();
- }
- if(false&&a.person==='berkay'&&front&&!(a.atlas||'').includes('rain')){
-  const x=face.x+side*hw*.2,y=face.y+hw*.26;
-  ctx.fillStyle='#f0eee6';ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+side*2.4,y+.8);ctx.lineTo(x+side*4.4,y+4.4);ctx.lineTo(x+side*1.6,y+2.6);ctx.closePath();ctx.fill();
-  ctx.fillStyle='#2a8eb0';ctx.beginPath();ctx.ellipse(x+side*2.2,y+2.2,.7,1,side*-.4,0,Math.PI*2);ctx.fill();
- }
- if(a.person==='uygar'&&hoodRaised(this.state,'uygar')){ctx.strokeStyle='#253342';ctx.lineWidth=4;ctx.beginPath();ctx.ellipse(crown.x,face.y,pose.headWidth*.52,12,0,Math.PI*.8,Math.PI*2.1);ctx.stroke();}
- const gun=g.weapon;ctx.save();
- if(a.hero&&this.state.combat){ctx.translate(pose.hand.x,pose.hand.y);ctx.rotate(-.55);}else{
- // Carry weapons against the belt/back rather than drawing them beside an empty hand.
- ctx.translate(hip.x+side*6,hip.y);ctx.rotate(gun==='pistol'?1.15:-.55*side+Math.PI/2);
- }
- ctx.strokeStyle='#59675c';ctx.fillStyle='#26322c';ctx.lineWidth=.7;
- if(gun==='pistol'){ctx.fillRect(-1,-1.5,9,3);ctx.fillRect(0,0,3,5);}
- else{const length=gun==='carbine'?26:22;ctx.fillStyle='#544b37';ctx.fillRect(-5,-2,8,5);ctx.fillStyle='#27332f';ctx.fillRect(2,-1.5,length-2,3);ctx.strokeRect(2,-1.5,length-2,3);ctx.fillRect(6,0,3,5);if(gun==='shotgun')ctx.fillRect(10,1.5,10,1.5);}
- ctx.restore();
+ // v5.0.19: nothing procedural is ever painted on a head. Hats, glasses and hoods come only from the original sprite art
+ // (Berkay's hat/glasses/hood atlases, Uygar's rain sprite with the hood down). The old vector hat, glasses and hood stroke
+ // drew floating shapes (the "halo") and are gone for every look, direction and animation.
  }
  labelText(a){return a.hero?a.name:a.waiting?(a.dog?'Pukie · Waiting':a.name+' · With Pukie'):a.sheltered?a.name+' · Sheltered':a.weatherShelter?a.name+' · Under cover':a.name;}
  drawPin(a,on){const ctx=this.ctx,h=a.dog?42:a.hero||a.party?102:a.enemy?107:(a.stature||99),apex=a.y-h-22;ctx.save();ctx.fillStyle=on?'#f1d285':'#d4bf87';ctx.strokeStyle='rgba(18,22,16,.5)';ctx.lineWidth=1/Math.max(.6,this.scale);ctx.beginPath();ctx.moveTo(a.x,apex);ctx.lineTo(a.x+5,apex+8);ctx.lineTo(a.x,apex+16);ctx.lineTo(a.x-5,apex+8);ctx.closePath();ctx.fill();ctx.stroke();ctx.beginPath();ctx.moveTo(a.x,apex+16);ctx.lineTo(a.x,apex+22);ctx.stroke();ctx.restore();}
  layoutLabels(){
-  const ctx=this.ctx,items=[],pins=[],top=52,bottom=58,near=150;
+  const ctx=this.ctx,items=[],pins=[],ins=this.uiInset(),top=this.state.combat?8:52,bottom=Math.max(58,ins+4),near=150; // v5.0.18: in a fight the plate may sit right above a high fighter (the heading corner is still reserved below), and never under the phone controls
   const large=document.body.classList.contains('large-text');
   const fontSize=large?13:10,tagSize=large?10:8,labelH=large?20:16;
   const pin=(a,on)=>{if(a?.location)pins.push({a,on});};
@@ -613,15 +639,17 @@ export class IsometricWorld {
   const ambient=items.filter(i=>!i.forced&&!i.a.hero&&!i.a.enemy&&!i.a.party);
   if(ambient.length>2){const keep=new Set(ambient.map(i=>({i,d:Math.hypot(i.a.x-this.player.x,i.a.y-this.player.y)})).sort((a,b)=>a.d-b.d).slice(0,2).map(x=>x.i));for(const i of ambient){if(!keep.has(i)){i.cull=true;pin(i.a,false);}}}
   ctx.save();ctx.setTransform(this.dpr,0,0,this.dpr,0,0);ctx.font='600 '+fontSize+'px Arial';
-  const reserved=[{x:0,y:this.height-56,w:this.width,h:56},{x:0,y:0,w:Math.min(240,this.width*.62),h:46}];
+  const reserved=[{x:0,y:this.height-Math.max(56,ins),w:this.width,h:Math.max(56,ins)},{x:0,y:0,w:Math.max(Math.min(240,this.width*.62),(this._ins?.hw||0)+8),h:Math.max(46,(this._ins?.hh||0)+4)}];
   const overlap=(A,B,pad=5)=>A.x<B.x+B.w+pad&&A.x+A.w+pad>B.x&&A.y<B.y+B.h+pad&&A.y+A.h+pad>B.y;
   const boxes=[];
   for(const item of items){
    if(item.cull)continue;
    const w=Math.min(this.width-16,ctx.measureText(item.label).width+14);
-   const head=item.p.y-(item.a.dog?36:item.a.stature||102)*this.scale-18;
-   const baseX=clamp(item.p.x-w/2,8,this.width-w-8),baseY=clamp(head,top,this.height-bottom);
-   boxes.push({item,x:baseX,y:baseY,w,h:labelH,baseX,baseY,head});
+   const cmb=this.state.combat&&(item.a.hero||item.a.enemy),other=cmb?(item.a.hero?this.enemy:this.player):null;
+   const head=cmb?this.screenPoint(headTopOf(this,item.a)).y-labelH-6:item.p.y-(item.a.dog?36:item.a.stature||102)*this.scale-18;
+   const side=cmb&&other?(item.a.x<other.x?-1:1):0,cx=item.p.x+side*w*.25;
+   const baseX=clamp(cx-w/2,8,this.width-w-8),baseY=clamp(head,top,this.height-bottom);
+   boxes.push({item,x:baseX,y:baseY,w,h:labelH,baseX,baseY,head,cmb});
   }
   for(let iter=0;iter<16;iter++){
    let moved=false;
@@ -637,11 +665,11 @@ export class IsometricWorld {
       box.y=clamp(box.y+sy,top,this.height-bottom);
       const dx=box.x-box.baseX,dy=box.y-box.baseY,d=Math.hypot(dx,dy),cap=52;
       if(d>cap){box.x=clamp(box.baseX+dx/d*cap,8,this.width-box.w-8);box.y=clamp(box.baseY+dy/d*cap,top,this.height-bottom);}
-      if(box.y+box.h>box.head+8)box.y=clamp(Math.min(box.y,box.head-2),top,this.height-bottom);
+      if(box.cmb){if(box.y>box.baseY)box.y=box.baseY;}else if(box.y+box.h>box.head+8)box.y=clamp(Math.min(box.y,box.head-2),top,this.height-bottom);
      };
      nudge(A,-vx*ta,-vy*ta);nudge(B,vx*tb,vy*tb);moved=true;
     }
-    for(const r of reserved){if(overlap(boxes[i],r,4)){boxes[i].y=clamp(boxes[i].y-(r.y<this.height/2?12:-12),top,this.height-bottom);moved=true;}}
+    for(const r of reserved){if(overlap(boxes[i],r,4)){boxes[i].y=clamp(boxes[i].y+(r.y<this.height/2?12:-12),top,this.height-bottom);moved=true;}}
    }
    if(!moved)break;
   }
@@ -676,13 +704,50 @@ export class IsometricWorld {
  lines.forEach((s,i)=>ctx.fillText(s,x+w/2,y+4+i*13,w-10));
  ctx.textBaseline='alphabetic';ctx.restore();
 }
+ // v5.0.12b: weapons are anchored to the sprite's own hands (no drawn arms). layer: 'behind' | 'front'.
+ drawGear(a,pose,gi,layer){
+  if(a.dog||!gi.rect)return;
+  const fighting=this.state.combat&&this.enemy&&(a.hero||a.enemy);
+  const id=fighting?(a.hero?(a.look?.weapon||'pistol'):(ENEMY_KIT[this.state.combat.kind]||ENEMY_KIT.bank).id):a.look?.weapon;
+  if(!id)return;
+  const ctx=this.ctx,px=this.scale*this.dpr,hands=handsOf(gi.atlas,gi.index,gi.rect,pose);
+  if(!fighting){drawGearAtRest(ctx,id,hands,pose,gi.back,layer,px);return;}
+  const f=this.combatFx,plan=f?.plan,role=a.hero?'hero':'enemy',org=gi.org,m=gi.mirror?-1:1;
+  const ammo0=this.state.combat.ammo===0;
+  const st=plan?stanceAt(plan,role,f.age,ammo0):{r:.45,kick:0,kickGun:null,cyc:0,rel:null,locked:a.hero&&ammo0,since:9};
+  const o2=a.hero?this.enemy:this.player,tgt=a._tgt||(a._tgt={x:.5,y:.5}),cls=clsOf(id);tgt.x=(o2.x-org.x)*m;tgt.y=o2.y-(a.hero?72:66)-org.y;
+  if(cls==='melee'&&plan?.baton?.swing!=null){ // wind up and strike
+   const t=f.age-plan.baton.swing;st.r=t<-.15?st.r:1;st.melee=t<-.15?0:t<.1?-ease((t+.15)/.25)*2.2:t<.18?-2.2+ease((t-.1)/.08)*2.9:t<.5?.7-ease((t-.18)/.32)*.7:0;
+  }
+  const W=poseWeapon(id,st,tgt,hands,pose,gi.back,a._wpose||(a._wpose=poseWeapon(id,st,tgt,hands,pose,gi.back)));
+  if(layer==='front'){if(!this.gunLive)this.gunLive={};const L=this.gunLive[role]||(this.gunLive[role]={muz:{x:.5,y:.5},dir:{x:.5,y:.5},port:{x:.5,y:.5},ground:{y:.5},m:1});L.muz.x=org.x+W.muzzle.x*m;L.muz.y=org.y+W.muzzle.y;L.dir.x=W.dir.x*m;L.dir.y=W.dir.y;L.port.x=org.x+W.port.x*m;L.port.y=org.y+W.port.y;L.ground.y=a.y;L.m=m;}
+  // reload props are always in view
+  const rel=st.rel;let magIn=true;
+  if(rel&&layer==='front'){
+   const t=rel.t,hip={x:lerp(pose.hip.x,(W.hand===hands[0]?hands[1]:hands[0]).x,.7),y:pose.hip.y+2},well=W.well;
+   if(rel.kind==='shotgun'){for(const [t0,t1] of [[.34,.5],[.62,.85]])if(t>=t0&&t<t1){const k=ease((t-t0)/(t1-t0));drawShell(ctx,lerp(hip.x,well.x,k),lerp(hip.y,well.y,k)-Math.sin(k*Math.PI)*7,W.ang+Math.PI/2*(1-k));}}
+   else{const [o0,o1,i0,i1]=rel.kind==='pistol'?[.40,.75,.52,.95]:[.34,.7,.46,.86];
+    magIn=!(t>=o0&&t<i1);
+    if(t>=o0&&t<o1){const d=t-o0;drawMagProp(ctx,id,well.x+W.dir.x*-1,well.y+90*d*d+d*6,W.ang+Math.PI/2+d*3,px);}
+    if(t>=i0&&t<i1){const k=ease((t-i0)/(i1-i0));drawMagProp(ctx,id,lerp(hip.x,well.x,k),lerp(hip.y,well.y,k)-Math.sin(k*Math.PI)*9,W.ang+Math.PI/2*(1-k),px);}}
+  }
+  if((layer==='behind')!==W.behind)return;
+  let slide=0;
+  if(cls==='pistol'){const s=st.since;slide=st.locked?3.2:(st.kickGun&&s<.09?(s<.025?s/.025:1-(s-.025)/.065)*3.2:0);if(rel&&rel.t>1.08&&rel.t<1.3)slide=3.2*Math.sin((rel.t-1.08)/.22*Math.PI);}
+  let ang=W.ang;if(st.melee)ang+=st.melee*(W.flip);
+  drawWeapon(ctx,id,W.P.x,W.P.y,ang,W.flip,px,{slide,bolt:st.cyc,pump:st.cyc,mag:magIn});
+ }
  drawCombatFx(){
- const ctx=this.ctx,f=this.combatFx,a=this.player,b=this.enemy;
- if(f.id==='attack'&&f.age>.10&&f.age<.26){ctx.strokeStyle='#ffe4a4';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(a.x+18,a.y-58);ctx.lineTo(b.x,b.y-50);ctx.stroke();ctx.fillStyle='#fff4ba';ctx.beginPath();ctx.arc(a.x+18,a.y-58,5+Math.sin(f.age*100)*2,0,Math.PI*2);ctx.fill();}
- ctx.font='bold 22px Georgia';ctx.textAlign='center';
- if(f.id==='attack'&&f.age>.27&&f.age<.8){ctx.fillStyle=f.hit>0?'#f4bb86':'#ebe2c9';ctx.fillText(f.hit>0?'−'+f.hit:'MISS',b.x,b.y-140-f.age*20);}
- if(f.age>.82&&f.hurt>0){ctx.fillStyle='#f59984';ctx.fillText('−'+f.hurt,a.x,a.y-124-(f.age-.8)*25);}
- if(f.id==='combatmed'&&f.age<.65){ctx.fillStyle='#c4e69d';ctx.fillText('+16',a.x,a.y-125-f.age*25);}
+ const ctx=this.ctx,f=this.combatFx,a=this.player,b=this.enemy,plan=f.plan;
+ if(f.puffs)for(const p of f.puffs){const k=(f.age-p.t)/.55;if(k<0||k>1)continue;ctx.save();ctx.globalAlpha=(1-k)*.38;ctx.fillStyle='rgb(150,134,104)';for(let j=0;j<3;j++){const r=(5+j*2)+k*(10+j*4);ctx.beginPath();ctx.ellipse(p.x+p.dir*(6+j*9)*(.4+k),p.y+1-k*(3+j*3),r*1.2,r*.55,0,0,Math.PI*2);ctx.fill();}ctx.restore();}
+ if(plan){const get=w=>this.gunLive?.[w];get.px=this.scale*this.dpr;get.target=w=>chestOf(this,w==='hero'?b:a);get.ground=w=>({y:(w==='hero'?b:a).y});drawShots(ctx,plan,f.age,get);}
+ // v5.0.13: numbers sit beside the target's shoulder, larger, with a dark outline so they read on any ground
+ ctx.font='bold 26px Georgia';ctx.textAlign='center';ctx.lineJoin='round';ctx.lineWidth=5/Math.max(.6,this.scale);ctx.strokeStyle='rgba(14,10,8,.92)';
+ const num=(t,x,y,col)=>{ctx.fillStyle=col;ctx.strokeText(t,x,y);ctx.fillText(t,x,y);};
+ const hs=plan?.shots.find(s=>s.who==='hero'),es=plan?.shots.find(s=>s.who==='enemy');
+ if(f.id==='attack'&&hs){const t0=hs.t+(hs.tau||0)+.03;if(f.age>t0&&f.age<t0+.6)num(f.hit>0?'−'+f.hit:'MISS',b.x+(b.x>=a.x?50:-50),b.y-60-(f.age-t0)*18,f.hit>0?'#ffc58f':'#efe6cf');}
+ if(es&&f.hurt>0){const t0=es.t+(es.tau||0)+.05;if(f.age>t0&&f.age<t0+.65)num('−'+f.hurt,a.x+(a.x<=b.x?-46:46),a.y-62-(f.age-t0)*20,'#ff9f8a');}
+ if(f.id==='combatmed'&&f.age<.65)num('+16',a.x+(a.x<=b.x?-46:46),a.y-62-f.age*20,'#c8ee9f');
  if(f.id==='aim'&&f.age<.65){ctx.strokeStyle='#eddb91';ctx.lineWidth=2;ctx.beginPath();ctx.arc(b.x,b.y-55,27,0,Math.PI*2);ctx.stroke();}
  }
  drawMinimap(){if(this.lowQuality&&this._miniSkip){this._miniSkip=false;return;}this._miniSkip=!!this.lowQuality;const c=this.mctx,w=this.mini.width,h=this.mini.height;c.setTransform(1,0,0,1,0,0);if(this.minimapGround){c.globalAlpha=.75;c.drawImage(this.minimapGround,0,0);c.globalAlpha=1;}else{c.clearRect(0,0,w,h);c.globalAlpha=.75;c.drawImage(this.background,0,0,w,h);c.globalAlpha=1;}const sx=w/WORLD_W,sy=h/WORLD_H;for(const a of this.actors){if(!a.location)continue;c.fillStyle='#e3c77e';c.fillRect(a.x*sx-1.5,a.y*sy-1.5,3,3);}c.fillStyle='#e6f4bb';c.beginPath();c.arc(this.player.x*sx,this.player.y*sy,3,0,Math.PI*2);c.fill();c.strokeStyle='#d9d5a677';c.lineWidth=1;c.strokeRect((this.camera.x-this.width/this.scale/2)*sx,(this.camera.y-this.height/this.scale/2)*sy,this.width/this.scale*sx,this.height/this.scale*sy);}
