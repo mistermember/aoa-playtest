@@ -1,8 +1,8 @@
 // v5.0.14 phase 2: painted combat poses for every outfit. Bodies are weapon-free; ONE canonical sprite per weapon is drawn
 // between the body and (enemy only) a hands layer, so every weapon shares the same class poses and flinches.
 // Faces and legs are the original pixels. Head accessories (hat, rain hat, hood) are one overlay per look on the shared body.
-import {stanceAt,ENEMY_KIT} from './gunfx.js?v=5.0.19';
-const V='?v=5.0.19';
+import {stanceAt,ENEMY_KIT} from './gunfx.js?v=5.0.20';
+const V='?v=5.0.20';
 const SETS={'uygar-walk':['uy'],'uygar-idle':['uy'],'uygar-rain-walk':['uyr'],'uygar-rain-idle':['uyr'],
  'berkay-walk':['bk'],'berkay-idle':['bk'],'berkay-hat-walk':['bk','hat'],'berkay-hat-idle':['bk','hat'],
  'berkay-hat-glasses-walk':['bkhg'],'berkay-hat-glasses-idle':['bkhg'],'berkay-rain-hat-glasses-walk':['bkhg'],

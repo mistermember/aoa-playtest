@@ -1,7 +1,7 @@
 {
- "version": "5.0.19",
- "commit": "9dd7d6b200",
- "asset_sha256": "e7694b66f1bb809931115b6417116ef85b316359e99f37b926481d575330bfd9",
- "files": 97,
- "stamped": "2026-12-06 10:18 CET"
+ "version": "5.0.20",
+ "commit": "7c7110baf3",
+ "asset_sha256": "3f241c849306b35b35bb19cbcc551f0a79e703df6b0212d25d2f336a84e0cdba",
+ "files": 99,
+ "stamped": "2026-12-06 12:23 CET"
 }

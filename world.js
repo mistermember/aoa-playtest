@@ -1,15 +1,16 @@
-import {gaitPose,spritePose,boneAffine,kneeFor,footTargets,idleAtlasFor,ensureIdle,stepIdle,gestureFrame} from './animation.js?v=5.0.19';
+import {gaitPose,spritePose,boneAffine,kneeFor,footTargets,idleAtlasFor,ensureIdle,stepIdle,gestureFrame} from './animation.js?v=5.0.20';
 import {weatherAt,regionalWeather,hoodRaised} from './weather.js';
 import {equipmentAtlas} from './equipment.js';
 import {readPreferences,savePreference} from './preferences.js';
-import {WORLD_W,WORLD_H,distance,buildGrid,isWalkable,nearestCell,cellCenter,findPath,approachPoint,stepActor,coastTarget,resolveSeparation,separateCrowd,blockActors,facingFrom} from './navigation.js?v=5.0.19';
+import {WORLD_W,WORLD_H,distance,buildGrid,isWalkable,nearestCell,cellCenter,findPath,approachPoint,stepActor,coastTarget,resolveSeparation,separateCrowd,blockActors,facingFrom} from './navigation.js?v=5.0.20';
 import {SCENES,sceneId,combatSceneId,combatStaging,makeActors} from './world-data.js';
-import {WeatherFx} from './weatherfx.js?v=5.0.19';
-import {buildPlan,stanceAt,bodyOffset,drawShots,ENEMY_KIT} from './gunfx.js?v=5.0.19';
-import {loadPoses,drawPosed,feetOf,chestOf,headTopOf} from './poses.js?v=5.0.19';
+import {WeatherFx} from './weatherfx.js?v=5.0.20';
+import {buildPlan,stanceAt,bodyOffset,drawShots,ENEMY_KIT} from './gunfx.js?v=5.0.20';
+import {loadPoses,drawPosed,feetOf,chestOf,headTopOf} from './poses.js?v=5.0.20';
+import {resolveFootprints,footGap} from './collision.js?v=5.0.20';
 // v5.0.19: every silent asset fallback is counted (the visual E2E fails the run on any)
 const fallback=k=>{const f=globalThis.__aoaFallbacks||(globalThis.__aoaFallbacks={});f[k]=(f[k]||0)+1;};
-import {drawWeapon,drawGearAtRest,poseWeapon,handsOf,drawMagProp,drawShell,clsOf,artMeta,prewarmGuns} from './gunart.js?v=5.0.19';
+import {drawWeapon,drawGearAtRest,poseWeapon,handsOf,drawMagProp,drawShell,clsOf,artMeta,prewarmGuns} from './gunart.js?v=5.0.20';
 const lerp=(a,b,t)=>a+(b-a)*t,ease=t=>{t=t<0?0:t>1?1:t;return t*t*(3-2*t);};
 
 const imageCache=new Map(),memories=new Map();
@@ -21,8 +22,8 @@ function rememberMap(name){if(!/-map$/.test(name))return;const i=recentMaps.inde
 const BACKSTEP=72; // v5.0.18 melee: the out-of-reach ready spot is ~two steps behind the reach spot (close-in = a short quick run, step-back = a step or two)
 const meleeRest=new Map();
 const REACH=72; // v5.0.14 melee reach (was 58): a little more air between the two figures so the close-in frame reads
-function loadImage(name){rememberMap(name);if(!imageCache.has(name)){imageCache.set(name,new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>{imageCache.delete(name);reject(new Error(`Could not load ${name}`));};i.src=`assets/${name}.webp?v=5.0.19`;}));}return imageCache.get(name);}
-function loadMetadata(){return metadataPromise??=fetch('assets/sprite-frames.json?v=5.0.19').then(r=>{if(!r.ok)throw Error('Sprite data unavailable');return r.json();}).catch(e=>{metadataPromise=null;throw e;});}
+function loadImage(name){rememberMap(name);if(!imageCache.has(name)){imageCache.set(name,new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>{imageCache.delete(name);reject(new Error(`Could not load ${name}`));};i.src=`assets/${name}.webp?v=5.0.20`;}));}return imageCache.get(name);}
+function loadMetadata(){return metadataPromise??=fetch('assets/sprite-frames.json?v=5.0.20').then(r=>{if(!r.ok)throw Error('Sprite data unavailable');return r.json();}).catch(e=>{metadataPromise=null;throw e;});}
 function annotateFootPads(meta,atlases){
  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
  for(const [name,image] of Object.entries(atlases)){
@@ -79,9 +80,24 @@ export class IsometricWorld {
  this.snap(this.dog);resolveSeparation(this.dog,[this.companion,this.player],this.grid,30);
  }
  partyActors(){return [this.companion,this.dog].filter(Boolean);}
+ // v5.0.20: grid with every standing NPC's footprint blocked, for tap-to-move / approach routes
+ crowdGrid(except=null){return blockActors(this.grid,this.actors.filter(a=>a!==except),this.player,36);}
+ // a free spot ~46 units to the side of the player's line of travel (the side the follower is already on), else ahead
+ sidestep(a,leader){const h=leader.heading;if(!h||!(h.x||h.y))return null;const hl=Math.hypot(h.x,h.y),hx=h.x/hl,hy=h.y/hl,side=((a.x-leader.x)*hy-(a.y-leader.y)*hx)>=0?1:-1;
+  const C=[[hy*side,-hx*side,46],[-hy*side,hx*side,46],[hx*.7+hy*side*.7,hy*.7-hx*side*.7,52],[hx,hy,56]];
+  for(const [ux,uy,d] of C){const p={x:a.x+ux*d,y:a.y+uy*d*.7,dog:a.dog};if(isWalkable(this.grid,p.x,p.y)&&this.lineClear(a,p)&&[...this.actors,...this.partyActors().filter(o=>o!==a&&!o.held)].every(o=>footGap(o,p)>2)&&footGap(leader,p)>4)return {x:p.x,y:p.y};}
+  return null;}
+ // the leader is walking straight at this follower and nearly touching: step aside BEFORE the bump (no bulldozing)
+ inTheWay(a,L){const h=L.heading;if(!h||footGap(a,L)>22)return false;const dx=a.x-L.x,dy=a.y-L.y,d=Math.hypot(dx,dy)||1;return (dx*h.x+dy*h.y)/d>.5;}
+ // a tap-to-move route that stops making progress (someone stepped into it) is re-planned around the crowd; never stuck
+ checkProgress(dt,FS){const p=this.player,s=FS.get(p);if(!s||!p.path.length||p.holdVelocity){this.stall=0;return;}
+  const moved=Math.hypot(p.x-s.x,p.y-s.y);if(moved<Math.max(.2,(p.speed||100)*dt*.25))this.stall=(this.stall||0)+dt;else this.stall=Math.min(this.stall||0,0);
+  if(this.stall>.35){const end=p.path.at(-1);const np=findPath(this.crowdGrid(this.target?.actor),p,end,60);if(np&&np.length){p.path=np;if(this.destination)this.destination=np.at(-1);}this.stall=-.6;}}
  updateFollower(actor,leader,dt,gap,side){
  if(actor.waiting||actor.sheltered||this.target?.actor===actor)return;
  if(actor.held)return;
+ if(actor.yieldUntil>this.time&&actor.path?.length){this.advanceActor(actor,dt);return;}
+ if(leader.moving&&!this.quirk&&(actor.lastShove>this.time-.06||this.inTheWay(actor,leader))){const sp=this.sidestep(actor,leader);if(sp){actor.path=[sp];actor.speed=actor.baseSpeed||actor.speed;actor.followWait=.5;actor.yieldUntil=this.time+.8;this.advanceActor(actor,dt);return;}}
  if(actor===this.companion&&this.quirk&&(this.quirk.stage==='approach'||this.quirk.stage==='step')&&leader.planted){this.advanceActor(actor,dt);return;}
  // v5.0.9d: a planted brother holds his ground while Uygar walks up to him (instead of shuffling off to the trail point).
  if(actor===this.companion){const g=distance(actor,leader),closing=g<(actor.lastGap??1e9)-.05;actor.lastGap=g;if(closing&&g<180&&actor.planted&&!actor.path?.length){actor.velocity=0;actor.moving=false;this.advanceActor(actor,dt);return;}}
@@ -101,19 +117,18 @@ export class IsometricWorld {
   actor.planted=true;
   actor.speed=actor.baseSpeed;
   this.advanceActor(actor,dt);
-  resolveSeparation(actor,[this.player,...this.actors,...this.partyActors().filter(a=>a!==actor)],this.grid,actor.dog?22:28);
   return;
  }
  actor.speed=Math.min(actor.baseSpeed*1.35,Math.max(actor.baseSpeed*.55,leaderV+(behind-18)*1.1));
  if(leader.planted)actor.speed=Math.min(actor.speed,actor.baseSpeed*.7);
  if(behind>22&&actor.followWait<=0){
-  const blockers=[this.player,...this.partyActors().filter(a=>a!==actor)];
-  const blocked=blockActors(this.grid,blockers,actor,actor.dog?22:26);
+  const blockers=[this.player,...this.partyActors().filter(a=>a!==actor&&!a.held),...this.actors];
+  const blocked=blockActors(this.grid,blockers,actor,actor.dog?28:32);
   actor.path=approachPoint(blocked,actor,point,8)||findPath(blocked,actor,point,70)||approachPoint(this.grid,actor,point,8)||findPath(this.grid,actor,point,70)||[];
   actor.followWait=.32;
  }
  if(behind<settle)actor.path=[];
- this.advanceActor(actor,dt);resolveSeparation(actor,[this.player,...this.actors,...this.partyActors().filter(a=>a!==actor)],this.grid,actor.dog?22:28);
+ this.advanceActor(actor,dt); // v5.0.20: spacing now comes from resolveFootprints (with walk animation)
  }
  trailPoint(gap,leader,side=0){
   const trail=this.trail||[];
@@ -187,7 +202,7 @@ export class IsometricWorld {
  if(this.paused){this.callbacks.message('The world is paused. Press Space or the pause button to resume.');return;}
  const actor=this.pickActor(p);if(actor){this.approach(actor);return;}
  this.target=null;this.destination=null;this.setStatus('');
- const path=findPath(this.grid,this.player,p,38);
+ const path=findPath(this.crowdGrid(),this.player,p,38)||findPath(this.grid,this.player,p,38);
  if(!path){this.callbacks.message('That ground is not accessible. Choose the open paving.');return;}
  this.player.path=path;this.destination=path.at(-1);this.follow=true;this.wake();
  }
@@ -195,7 +210,7 @@ export class IsometricWorld {
  if(this.state.combat||this.paused||!this.ready)return false;
  actor.path=[];actor.moving=false;actor.velocity=0;actor.wait=30;
  if(distance(this.player,actor)<95){this.faceEachOther(this.player,actor);if(callback)callback();else this.callbacks.interact(actor);return true;}
- const path=approachPoint(this.grid,this.player,actor,64);
+ const path=approachPoint(this.crowdGrid(actor),this.player,actor,64)||approachPoint(this.grid,this.player,actor,64);
  if(!path){this.callbacks.message('There is no clear route to that character.');return false;}
  this.player.path=path;this.target={actor,callback};this.destination=path.at(-1);this.follow=true;this.setStatus('Walking to '+actor.name+'…');this.callbacks.approaching?.(actor);if(!this.visible)this.completeApproach();else this.wake();return true;
  }
@@ -214,6 +229,7 @@ export class IsometricWorld {
  if(this.state.combat&&this.combatCam)this.updateCombatCam(dt);
  if(this.combatFx){this.combatFx.age+=dt;this.updateCombat(dt);return;}
  if(this.state.combat)return;
+ const FS=this.frameStart||(this.frameStart=new Map());FS.clear();for(const a of [this.player,...this.partyActors(),...this.actors])if(a)FS.set(a,{x:a.x,y:a.y,phase:a.phase||0}); // v5.0.20 footprints
  const dx=(this.keys.has('d')||this.keys.has('arrowright')?1:0)-(this.keys.has('a')||this.keys.has('arrowleft')?1:0),dy=(this.keys.has('s')||this.keys.has('arrowdown')?1:0)-(this.keys.has('w')||this.keys.has('arrowup')?1:0);
  if(dx||dy){const length=Math.hypot(dx,dy),look=Math.max(40,this.player.speed*.3);const nx=this.player.x+dx/length*look,ny=this.player.y+dy/length*look;this.player.path=[];this.destination=null;this.player.holdVelocity=true;if(isWalkable(this.grid,nx,ny)){this.player.path=[{x:nx,y:ny}];}else if(isWalkable(this.grid,nx,this.player.y)){this.player.path=[{x:nx,y:this.player.y}];}else if(isWalkable(this.grid,this.player.x,ny)){this.player.path=[{x:this.player.x,y:ny}];}}
  else {this.player.holdVelocity=false;if(!this.player.path.length){const coast=coastTarget(this.player,this.grid);if(coast)this.player.path=[coast];}}
@@ -221,13 +237,14 @@ export class IsometricWorld {
  if(this.target&&!this.player.path.length){const {actor,callback}=this.target;this.target=null;this.destination=null;this.setStatus('');this.faceEachOther(this.player,actor);if(distance(this.player,actor)<=115){if(callback)callback();else this.callbacks.interact(actor);if(this.destroyed)return;}}
  if(!this.reduced&&!this.economy){
  this.updateSocial(dt);
- for(const a of this.actors){if(a===this.target?.actor||this.social&&(a===this.social.a||a===this.social.b))continue;a.wait-=dt;if(a.route&&!a.path.length&&a.wait<=0){const p=a.route[a.routeIndex++%a.route.length];let dest={x:p[0],y:p[1]};for(let tries=0;tries<6;tries++){const occupied=this.actors.some(o=>o!==a&&Math.hypot((o.path?.at(-1)?.x??o.x)-dest.x,(o.path?.at(-1)?.y??o.y)-dest.y)<48);if(!occupied)break;const ang=tries*1.15,r=50+tries*12,nx=p[0]+Math.cos(ang)*r,ny=p[1]+Math.sin(ang)*r;if(isWalkable(this.grid,nx,ny))dest={x:nx,y:ny};}a.path=findPath(this.grid,a,dest,70)||[];a.wait=2.4+((a.routeIndex*5+(a.name||'').length+(a.sprite||0))%8)*.85;}this.advanceActor(a,dt);resolveSeparation(a,[this.player,...this.actors],this.grid,38);}
- if(this.time%1<dt)separateCrowd(this.actors,this.grid,42);
+ for(const a of this.actors){if(a===this.target?.actor||this.social&&(a===this.social.a||a===this.social.b))continue;a.wait-=dt;if(a.route&&!a.path.length&&a.wait<=0){const p=a.route[a.routeIndex++%a.route.length];let dest={x:p[0],y:p[1]};for(let tries=0;tries<6;tries++){const occupied=this.actors.some(o=>o!==a&&Math.hypot((o.path?.at(-1)?.x??o.x)-dest.x,(o.path?.at(-1)?.y??o.y)-dest.y)<48);if(!occupied)break;const ang=tries*1.15,r=50+tries*12,nx=p[0]+Math.cos(ang)*r,ny=p[1]+Math.sin(ang)*r;if(isWalkable(this.grid,nx,ny))dest={x:nx,y:ny};}a.path=findPath(this.grid,a,dest,70)||[];a.wait=2.4+((a.routeIndex*5+(a.name||'').length+(a.sprite||0))%8)*.85;}this.advanceActor(a,dt);} // v5.0.20: NPC spacing via resolveFootprints
+ // v5.0.20: the once-a-second separateCrowd snap (10-20 unit jumps) is gone; resolveFootprints keeps NPCs apart smoothly
  }
  if(this.companion)this.updateFollower(this.companion,this.player,dt,this.companion.person==='berkay'?86:70,-1);
  if(this.companion&&this.dog)this.updateBerkayQuirks(dt);
  if(this.dog)this.updateFollower(this.dog,this.player,dt,48,1);
  this.stepLivingWorld(dt);
+ resolveFootprints(this,dt,FS);this.checkProgress(dt,FS); // v5.0.20: nobody walks through anybody
  if(this.follow&&!this.drag){const targetX=this.player.x,targetY=this.player.y-85,dx=targetX-this.camera.x,dy=targetY-this.camera.y;const deadX=Math.max(48,(this.width/this.scale)*0.20),deadY=Math.max(36,(this.height/this.scale)*0.16);let mx=0,my=0;if(Math.abs(dx)>deadX)mx=dx-Math.sign(dx)*deadX;if(Math.abs(dy)>deadY)my=dy-Math.sign(dy)*deadY;if(mx||my){this.camera.x+=mx*Math.min(1,dt*4);this.camera.y+=my*Math.min(1,dt*4);this.clampCamera();this.cameraDirty=true;}}
  }
  // v5.0.9d: Berkay's two quirks. (1) Personal space: when Uygar steps within ~62 units of a planted Berkay he raises a
@@ -260,6 +277,8 @@ export class IsometricWorld {
    if(q.kind==='holdup'){
     const idle=ensureIdle(b);
     if(busy){this.endQuirk();return;}
+    // v5.0.20: Uygar keeps walking INTO him (not just up to him): the palm drops and Berkay steps out of the way
+    if(playerMoving&&(footGap(b,p)<8||b.lastShove>this.time-.1)){this.endQuirk();return;}
     if(q.stage==='palm'&&q.t>=1.5){
      idle.special=null;idle.mode='stand';idle.t=0;q.stage='step';q.t=0;
      const away=Math.hypot(b.x-p.x,b.y-p.y)||1,nx=b.x+(b.x-p.x)/away*14,ny=b.y+(b.y-p.y)/away*14;
@@ -325,7 +344,7 @@ export class IsometricWorld {
     if(!dog.path?.length){
      if(r.stage==='go'){r.stage='sniff';r.t=0;idle.mode='sniff';idle.t=0;idle.next=2.5;dog.planted=true;dog.moving=false;dog.velocity=0;}
      else{idle.roam=null;idle.mode='stand';idle.col=0;idle.t=0;idle.plantedFor=0;idle.nextRoam=11+Math.random()*6;}
-    }else{this.advanceActor(dog,dt);resolveSeparation(dog,[this.player,...this.actors,...this.partyActors().filter(a=>a!==dog)],this.grid,22);}
+    }else{this.advanceActor(dog,dt);}
     return true;
    }
    if(r.stage==='sniff'){
@@ -352,7 +371,7 @@ export class IsometricWorld {
     if(path?.length){
      if(idle.mode==='sit')idle.mode='stand';
      idle.roam={stage:'go',target};idle.col=0;dog.path=path;idle.nextRoam=11+Math.random()*6;
-     this.advanceActor(dog,dt);resolveSeparation(dog,[this.player,...this.actors,...this.partyActors().filter(a=>a!==dog)],this.grid,22);
+     this.advanceActor(dog,dt);
      return true;
     }
    }
