@@ -2,7 +2,7 @@
 // Every character stands on a ground ellipse sized to its feet (rx, ry = rx/KY: the 2:1 ground plane of the plates).
 // Two footprints touch when hypot(dx, dy*KY) = rA + rB. Resolution happens in that scaled space, so pushes follow the
 // ellipse normal and a blocked mover slides along the tangent. Pure functions, no allocation in the per-frame path.
-import {isWalkable,facingFrom} from './navigation.js?v=5.0.22';
+import {isWalkable,facingFrom} from './navigation.js?v=5.0.23';
 export const KY=2;
 export const footR=a=>a.dog?13:17;          // brothers/NPCs: 34 x 17 units ~ the boots; Pukie: 26 x 13
 export const strideOf=a=>a.dog?10:(a.hero||a.party)?16:13; // same strides as stepActor
