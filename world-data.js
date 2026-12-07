@@ -40,11 +40,32 @@ const LOCATION_SCENES={square:'town',office:'countinghouse',market:'bidask',clin
 export function sceneId(location){return LOCATION_SCENES[location]||'core';}
 // Bank fights belong on the Par Value streets, not the Central Clearing chamber. Core fights stay in the Core. New plates are still needed for a dedicated vault arena, an Interior district, and a purpose-built Core duel (see ART-NEEDED.txt).
 export function combatSceneId(state){const kind=state.combat?.kind;if(kind==='core')return 'coreduel';if(kind==='bank')return 'vault';return sceneId(state.location);}
+// v5.0.22 aim: the painted fight poses face ONE back three-quarter diagonal (mirrored for the other side): the hero's bore
+// points up-right at about -30 deg on screen, the enemy's down-left. Both fighters therefore stand ON that line: the enemy
+// is placed from the hero's staging spot along AIM_LINE at the fight's range, and both cover spots stay within a few
+// degrees of it, so body facing, arms and muzzle face the real target. (5.0.21 put the bank enemy almost straight above
+// the hero (-74 deg) and the right-hand cover spot behind him, so guns pointed off to the side.)
+export const AIM_LINE=-0.46;
+// v5.0.22b audit: the camera is centred between the companion and the enemy (5.0.22a's x 800/790 pushed Berkay and Pukie
+// off the left edge on phones in the bank fight, where the wall west of the hero pins anyone placed behind him; the core
+// fight's companion stood 340 units back, off-screen since 5.0.19). Berkay and Pukie now wait up-left of the hero, ~90 units
+// off the line of fire (which runs up-right): on screen, clear of the left edge AND of the phone control strip at the bottom.
+const STAGE={bank:{player:{x:720,y:700,direction:3},range:300,companion:{x:676,y:616},dog:{x:640,y:640},camera:{x:778,y:610,zoom:1.15}},
+ convoy:{player:{x:720,y:700,direction:3},range:250,companion:{x:676,y:616},dog:{x:640,y:640},camera:{x:758,y:650,zoom:1.18}},
+ core:{player:{x:706,y:684,direction:3},range:290,companion:{x:662,y:600},dog:{x:626,y:624},camera:{x:766,y:617,zoom:1.18}}};
 export function combatStaging(kind){
- if(kind==='bank')return {player:{x:720,y:700,direction:3},enemy:{x:800,y:430},companion:{x:560,y:760},dog:{x:520,y:790},camera:{x:780,y:560,zoom:1.15}};
- if(kind==='convoy')return {player:{x:720,y:700,direction:3},enemy:{x:878,y:610},companion:{x:560,y:760},dog:{x:520,y:790},camera:{x:760,y:650,zoom:1.18}};
- return {player:{x:706,y:684,direction:3},enemy:{x:920,y:521},companion:{x:365,y:770},dog:{x:405,y:800},camera:{x:768,y:617,zoom:1.18}};
+ const S=STAGE[kind]||STAGE.core,c=Math.cos(AIM_LINE),s=Math.sin(AIM_LINE);
+ return {player:{...S.player},enemy:{x:Math.round(S.player.x+c*S.range),y:Math.round(S.player.y+s*S.range)},companion:{...S.companion},dog:{...S.dog},camera:{...S.camera}};
 }
+// the hero's spot for combat position 0 / 1 / 2 (cover toggles 0 <-> 2): 0 = back along the line and a step aside,
+// 2 = a short step forward-aside; both keep the target within ~6 deg of the posed facing
+export function combatSpot(kind,pos){
+ const st=combatStaging(kind),p=st.player,c=Math.cos(AIM_LINE),s=Math.sin(AIM_LINE),nx=-s,ny=c;
+ const k=pos===0?[-95,18]:pos===2?[40,-16]:[0,0];
+ return {x:Math.round(p.x+c*k[0]+nx*k[1]),y:Math.round(p.y+s*k[0]+ny*k[1])};
+}
+// combat facing: the painted poses face right (hero) / left (enemy); mirror when the opponent stands on the other side
+export function combatMirror(a,o){return a.enemy?o.x>a.x:o.x<a.x;}
 function distinctLooks(actors){
  const key=a=>`${a.atlas}|${a.sprite||0}`;
  const taken=new Set();

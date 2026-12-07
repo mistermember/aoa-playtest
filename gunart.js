@@ -1,7 +1,7 @@
 // v5.0.12b: weapon art and how the weapons sit on the painted characters.
 // The weapons are painted once into small offscreen canvases (a few mip sizes) and then placed with one drawImage each.
 // No arms are drawn: every weapon is anchored to a hand of the actual sprite frame (hands-data.js), holstered, or slung.
-import {HANDS} from './hands-data.js?v=5.0.21';
+import {HANDS} from './hands-data.js?v=5.0.22';
 const TAU=Math.PI*2,clamp01=t=>t<0?0:t>1?1:t,ease=t=>{t=clamp01(t);return t*t*(3-2*t);},lerp=(a,b,t)=>a+(b-a)*t;
 export const easeOutBack=t=>{t=clamp01(t);const c=1.4;return 1+(c+1)*Math.pow(t-1,3)+c*Math.pow(t-1,2);};
 

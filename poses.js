@@ -1,8 +1,8 @@
 // v5.0.14 phase 2: painted combat poses for every outfit. Bodies are weapon-free; ONE canonical sprite per weapon is drawn
 // between the body and (enemy only) a hands layer, so every weapon shares the same class poses and flinches.
 // Faces and legs are the original pixels. Head accessories (hat, rain hat, hood) are one overlay per look on the shared body.
-import {stanceAt,ENEMY_KIT} from './gunfx.js?v=5.0.21';
-const V='?v=5.0.21';
+import {stanceAt,ENEMY_KIT} from './gunfx.js?v=5.0.22';
+const V='?v=5.0.22';
 const SETS={'uygar-walk':['uy'],'uygar-idle':['uy'],'uygar-rain-walk':['uyr'],'uygar-rain-idle':['uyr'],
  'berkay-walk':['bk'],'berkay-idle':['bk'],'berkay-hat-walk':['bk','hat'],'berkay-hat-idle':['bk','hat'],
  'berkay-hat-glasses-walk':['bkhg'],'berkay-hat-glasses-idle':['bkhg'],'berkay-rain-hat-glasses-walk':['bkhg'],
@@ -49,10 +49,30 @@ function moveFrame(w,a,f){
  return null;
 }
 // weapon placement (frame px): anchor = rear point of the hands' rod, along the pose's own rod direction
-function weaponGeom(p,gid){const W=P.meta.weap[gid];if(!W||!p.rear)return null;const L=W.len,c=Math.cos(p.ang),s=Math.sin(p.ang);return {W,L,gid,c,s,tip:[p.rear[0]+c*L*(1-p.fr),p.rear[1]+s*L*(1-p.fr)]};}
+// v5.0.22: p.g[gid] = [rear x, rear y, angle] from the build's grip solver (handle on the firing hand, handguard in the support hand)
+function weaponGeom(p,gid,MT=P.meta){const W=MT.weap[gid];if(!W||!p.rear)return null;const gg=p.g?.[gid],rear=gg?[gg[0],gg[1]]:p.rear,ang=gg?gg[2]:p.ang;const L=W.len,c=Math.cos(ang),s=Math.sin(ang);return {W,L,gid,c,s,rear,ang,tip:[rear[0]+c*L*(1-p.fr),rear[1]+s*L*(1-p.fr)]};}
+// v5.0.22 aim: while aiming/firing, the weapon turns about the FIRING HAND toward the target's chest (pistol up to 12 deg,
+// long guns up to 8 deg so the support hand stays on the handguard). Staging puts the target on the poses' own facing line,
+// so this only trims the last few degrees. All in unmirrored frame px; tx,ty = the target in the same frame.
+const GRIP_U={pistol:.17,bonded:.17,carbine:.32,shotgun:.30,longun:.27},AIM_MAX={pistol:12*Math.PI/180,long:8*Math.PI/180};
+function aimTurn(g,p,cl,tx,ty){
+ const d=g.L*((GRIP_U[g.gid]??.25)-p.fr),px=g.rear[0]+g.c*d,py=g.rear[1]+g.s*d;
+ let dl=Math.atan2(ty-py,tx-px)-g.ang;dl=Math.atan2(Math.sin(dl),Math.cos(dl));const m=AIM_MAX[cl]||0;dl=Math.max(-m,Math.min(m,dl));
+ const ang=g.ang+dl,c=Math.cos(ang),s=Math.sin(ang),rx=px-c*d,ry=py-s*d;
+ return {...g,ang,c,s,rear:[rx,ry],tip:[rx+c*g.L*(1-p.fr),ry+s*g.L*(1-p.fr)],turn:dl};
+}
+// pure aim geometry (drawPosed and the E2E aim-off-target probe share it): foot = world feet point, tgt = world target chest.
+// Returns the muzzle (world), the drawn bore angle (screen rad) and the target angle from the muzzle.
+export function aimProbe(MT,ch,name,gid,foot,stature,mirror,tgt){
+ const C=MT.chars[ch],p=MT.poses[name];if(!C||!p)return null;const b=C.b,sc=stature/C.refH,mm=mirror?-1:1,cl=CLS[gid]||'pistol';
+ let g=weaponGeom(p,gid,MT);if(!g)return null;
+ if(/-aim$/.test(name)&&cl!=='melee')g=aimTurn(g,p,cl,(tgt.x-foot.x)*mm/sc+b.x+b.w/2,(tgt.y-foot.y)/sc+b.y+b.h);
+ const mx=foot.x+(g.tip[0]-b.x-b.w/2)*sc*mm,my=foot.y+(g.tip[1]-b.y-b.h)*sc,bore=mirror?Math.PI-g.ang:g.ang;
+ return {g,muz:{x:mx,y:my},bore,want:Math.atan2(tgt.y-my,tgt.x-mx),turn:g.turn||0};
+}
 function drawWeapon(ctx,p,g,X,Y,sc){
  const W=g.W,[rx,ry,rw,rh]=W.r,k=g.L*sc/rw,flip=g.c<0?-1:1;
- ctx.save();ctx.translate(X(p.rear[0]),Y(p.rear[1]));ctx.rotate(p.ang);ctx.scale(k,k*flip*(THK[g.gid]||1));
+ ctx.save();ctx.translate(X(g.rear[0]),Y(g.rear[1]));ctx.rotate(g.ang);ctx.scale(k,k*flip*(THK[g.gid]||1));
  ctx.drawImage(P.imgs.weap,rx,ry,rw,rh,-p.fr*rw,-W.axy*rh,rw,rh);ctx.restore();
 }
 const L0=()=>({muz:{x:.5,y:.5},dir:{x:.5,y:.5},port:{x:.5,y:.5},ground:{y:.5},m:1});
@@ -88,7 +108,8 @@ export function drawPosed(w,a,ctx,mirror,org,ox,oy,stature){
  (globalThis.__aoaPoses||(globalThis.__aoaPoses={}))[name]=1; // v5.0.19 E2E: pose coverage + fallbacks
  const p=M.poses[name];if(!p)return false;
  const b=C.b,sc=stature/C.refH,X=x=>(x-b.x-b.w/2)*sc,Y=y=>(y-b.y-b.h)*sc,mm=mirror?-1:1;
- const g=weaponGeom(p,gid),hero=!!a.hero;
+ let g=weaponGeom(p,gid);const hero=!!a.hero,o2=a.hero?w.enemy:w.player,c2=chestOf(w,o2);
+ if(g&&/-aim$/.test(name)&&cl!=='melee')g=aimTurn(g,p,cl,(c2.x-org.x)*mm/sc+b.x+b.w/2,(c2.y-org.y)/sc+b.y+b.h);
  const [rx,ry,rw,rh]=p.r,dx=X(p.o[0]),dy=Y(p.o[1]);
  // legs below the cut stay planted: draw them without the body offset, then blend the offset in over thin strips
  const cut=C.cut-p.o[1],bx=-(ox||0)*mm,by=-(oy||0);
@@ -106,8 +127,8 @@ export function drawPosed(w,a,ctx,mirror,org,ox,oy,stature){
  if(g&&!hero){drawWeapon(ctx,p,g,X,Y,sc);if(p.h){const [hx,hy,hw,hh]=p.h.r;ctx.drawImage(img,hx,hy,hw,hh,X(p.h.o[0]),Y(p.h.o[1]),hw*sc,hh*sc);}}
  // muzzle/tip for the shot FX (tracers end at the target's chest)
  if(!w.gunLive)w.gunLive={};const L=w.gunLive[role]||(w.gunLive[role]=L0());
- const tip=g?g.tip:[b.x+b.w*.8,b.y+b.h*.35],tx=org.x+X(tip[0])*mm,ty=org.y+Y(tip[1]),o2=a.hero?w.enemy:w.player,c2=chestOf(w,o2),gx=c2.x-tx,gy=c2.y-ty,gl=Math.hypot(gx,gy)||1;
- L.muz.x=tx;L.muz.y=ty;L.dir.x=gx/gl;L.dir.y=gy/gl;L.port.x=tx-L.dir.x*14;L.port.y=ty-L.dir.y*14+3;L.ground.y=a.y;L.m=mm;
+ const tip=g?g.tip:[b.x+b.w*.8,b.y+b.h*.35],tx=org.x+X(tip[0])*mm,ty=org.y+Y(tip[1]),gx=c2.x-tx,gy=c2.y-ty,gl=Math.hypot(gx,gy)||1;
+ L.muz.x=tx;L.muz.y=ty;L.dir.x=gx/gl;L.dir.y=gy/gl;L.port.x=tx-L.dir.x*14;L.port.y=ty-L.dir.y*14+3;L.ground.y=a.y;L.m=mm;L.bore=g?(mirror?Math.PI-g.ang:g.ang):null;L.pose=name;L.tgt={x:c2.x,y:c2.y};L.turn=g?.turn||0; // v5.0.22: drawn bore + target for the aim-off-target check
  // melee: a soft smear arc from the ready tip to the strike tip around the shoulder
  if(cl==='melee'&&plan?.baton?.swing!=null){const t=f.age-plan.baton.swing;if(t>-.06&&t<.16){
   const r0=M.poses[`${ch}-melee-ready`],r1=M.poses[`${ch}-melee-swing`],g0=r0&&weaponGeom(r0,gid),g1=r1&&weaponGeom(r1,gid);if(g0&&g1){const px=X(b.x+b.w*.58),py=Y(b.y+b.h*.3);
