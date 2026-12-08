@@ -134,14 +134,12 @@ export function drawGearAtRest(ctx,id,hands,pose,back,layer,px){
  if(!id)return;const cls=CLS[id]||'pistol',H=pose.height;
  // the character's right hand: screen-left when facing us, screen-right from behind
  const R=back?hands[1]:hands[0],L=back?hands[0]:hands[1],side=R.x<L.x?-1:1;
- if(cls==='pistol'){ // holster on the right hip, just above the hand
-  if(layer!=='front')return;const hx=lerp(R.x,pose.hip.x,.42),hy=R.y-H*.1;
-  ctx.save();ctx.translate(hx,hy);ctx.rotate(side*.18);
-  // pistol grip and slide back peek out of the holster
-  drawWeapon(ctx,id,0,0,Math.PI/2+side*-.05,side>0?1:-1,px);
-  blit(ctx,'holster','body',px);ctx.restore();return;
- }
- if(cls==='melee'){if(layer!=='front')return;ctx.save();ctx.translate(lerp(R.x,pose.hip.x,.12),R.y-H*.09);drawWeapon(ctx,id,0,0,Math.PI/2+side*.12,1,px);ctx.restore();return;}
+ // v5.0.23: pistol holster and belt baton at rest are HIDDEN outside fights. Both were anchored to the detected hand and
+ // lifted by ~10% of the height (R.y-H*.1), i.e. at the elbow/forearm, and drawn on the front layer over the sleeve
+ // ("thermos" bug). A belt holster at the hip could not be made to read cleanly on every look/facing (it floated beside
+ // the thigh, and on back facings the pistol slide stuck out beside the holster), so it is skipped. Fights are unaffected:
+ // the combat draw goes through poseWeapon/drawWeapon, not this function.
+ if(cls==='pistol'||cls==='melee')return;
  // long gun: slung diagonally on the back, muzzle up over the right shoulder
  const A=ART[id],len=A.len,shX=lerp(pose.hip.x,R.x,.85),shY=-H*.92;
  const butt={x:pose.hip.x-side*H*.2,y:-H*.32},ang=Math.atan2(shY-butt.y,shX-butt.x),stockLen=-A.box[0];
